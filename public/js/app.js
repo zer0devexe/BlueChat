@@ -1842,13 +1842,15 @@ function friendlyStep(tool, input) {
       if (/^mcp__/i.test(t)) {
         const parts = t.split('__');
         const server = (parts[1] || '').replace(/^plugin_[^_]+_/, '').replace(/[_-]+/g, ' ').trim();
-        const act = (parts.slice(2).join('_') || '').toLowerCase();
+        // La acción se compara por palabras (no por subcadena): «delete_asset» no es un «set»
+        const words = (parts.slice(2).join('_') || '').toLowerCase().split(/[_\W]+/).filter(Boolean);
+        const has = (...keys) => words.some(w => keys.some(k => w.startsWith(k)));
         const where = server ? ` en ${server}` : '';
-        if (/search|query|find|list|lookup/.test(act)) return `Buscando${where}`;
-        if (/fetch|read|get|open|navigate|snapshot|screenshot/.test(act)) return `Consultando${where}`;
-        if (/create|write|send|post|publish|update|edit|set|upload/.test(act)) return `Enviando datos${where}`;
-        if (/delete|remove|cancel/.test(act)) return `Borrando${where}`;
-        if (/delegate|task|agent|thread/.test(act)) return 'Delegando una tarea';
+        if (has('delete', 'remove')) return `Borrando${where}`;
+        if (has('search', 'query', 'find', 'list', 'lookup')) return `Buscando${where}`;
+        if (has('fetch', 'read', 'get', 'open', 'navigate', 'snapshot', 'screenshot')) return `Consultando${where}`;
+        if (has('create', 'write', 'send', 'post', 'publish', 'update', 'edit', 'set', 'upload')) return `Enviando datos${where}`;
+        if (has('delegate', 'task', 'agent', 'thread')) return 'Delegando una tarea';
         return server ? `Usando ${server}` : 'Usando una herramienta';
       }
       if (/delegat|subagent|spawn|agent/i.test(t)) return 'Delegando una tarea';

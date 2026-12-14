@@ -3945,6 +3945,8 @@ function closeModelPicker() {
   mpOpen.remove();
   mpOpen = null;
   btnModelTrigger?.setAttribute('aria-expanded', 'false');
+  // Devolver el foco al botón; en móvil sin abrir el teclado (no es un campo de texto)
+  btnModelTrigger?.focus({ preventScroll: true });
 }
 
 function openModelPicker() {
@@ -3961,7 +3963,8 @@ function openModelPicker() {
   const root = document.createElement('div');
   root.className = 'mp2-layer';
   root.innerHTML = `
-    <div class="mp2" role="dialog" aria-label="Elegir modelo">
+    <div class="mp2" role="dialog" aria-modal="true" aria-label="Elegir modelo" tabindex="-1">
+      <div class="mp2-grip" aria-hidden="true"></div>
       <nav class="mp2-rail" aria-label="Proveedores"></nav>
       <div class="mp2-main">
         <label class="mp2-search"><svg><use href="#i-search"/></svg><input type="text" placeholder="Buscar modelos…" aria-label="Buscar modelos"></label>
@@ -3969,10 +3972,11 @@ function openModelPicker() {
         <div class="mp2-list" role="listbox"></div>
       </div>
       <aside class="mp2-effort"></aside>
-      ${isAdminUser() ? `<footer class="mp2-foot">
-        <button type="button" class="mp2-link" data-act="add"><svg><use href="#i-plus"/></svg>Añadir modelo</button>
-        <button type="button" class="mp2-link" data-act="sync"><svg><use href="#i-refresh"/></svg>Sincronizar</button>
-      </footer>` : ''}
+      <footer class="mp2-foot${isAdminUser() ? '' : ' no-admin'}">
+        ${isAdminUser() ? `<button type="button" class="mp2-link" data-act="add"><svg><use href="#i-plus"/></svg>Añadir modelo</button>
+        <button type="button" class="mp2-link" data-act="sync"><svg><use href="#i-refresh"/></svg>Sincronizar</button>` : ''}
+        <button type="button" class="mp2-done" data-act="done">Listo</button>
+      </footer>
     </div>`;
   const panel = root.querySelector('.mp2');
   const rail = root.querySelector('.mp2-rail');
@@ -4033,13 +4037,13 @@ function openModelPicker() {
     const levels = effortLevelsFor(selectedModel);
     const info = getModelInfo(selectedModel) || {};
     if (!levels.length) {
-      effort.innerHTML = `<div class="mp2-eff-head"><span>Razonamiento</span><span class="mp2-eff-model">${escapeHtml(shortModelName(info.name || selectedModel))}</span></div><div class="mp2-empty">Este modelo no admite niveles de razonamiento</div>`;
+      effort.innerHTML = `<div class="mp2-group"><div class="mp2-eff-head"><span>Razonamiento</span><span class="mp2-eff-model">${escapeHtml(shortModelName(info.name || selectedModel))}</span></div><div class="mp2-opts"><div class="mp2-empty">No admite niveles</div></div></div>`;
       return;
     }
     const current = effectiveEffort() || 'auto';
-    effort.innerHTML = `<div class="mp2-eff-head"><span>Razonamiento</span><span class="mp2-eff-model">${escapeHtml(shortModelName(info.name || selectedModel))}</span></div>` +
+    effort.innerHTML = `<div class="mp2-group"><div class="mp2-eff-head"><span>Razonamiento</span><span class="mp2-eff-model">${escapeHtml(shortModelName(info.name || selectedModel))}</span></div><div class="mp2-opts">` +
       EFFORT_OPTIONS.filter(o => o.value === 'auto' || levels.includes(o.value)).map(o =>
-        `<button type="button" class="mp2-eff${o.value === current ? ' on' : ''}" data-effort="${o.value}" title="${escapeHtml(o.desc)}"><span>${o.label}</span>${o.value === current ? '<svg class="mp2-check"><use href="#i-check"/></svg>' : ''}</button>`).join('');
+        `<button type="button" class="mp2-eff${o.value === current ? ' on' : ''}" data-effort="${o.value}" title="${escapeHtml(o.desc)}"><span>${o.label}</span>${o.value === current ? '<svg class="mp2-check"><use href="#i-check"/></svg>' : ''}</button>`).join('') + '</div></div>';
   };
 
   // Modo de ejecución, junto al razonamiento: todo se elige desde el mismo selector
@@ -4048,10 +4052,10 @@ function openModelPicker() {
     const current = permissionMode ? permissionMode.value : 'auto';
     const modes = ['auto', 'acceptEdits', 'manual', 'plan'].filter(v => !Array.isArray(allowed) || !allowed.length || allowed.includes(v));
     const desc = { auto: 'De principio a fin, sin preguntar', acceptEdits: 'Edita solo; pide permiso para comandos', manual: 'Confirma cada acción', plan: 'Propone un plan antes de tocar nada' };
-    effort.insertAdjacentHTML('beforeend', `<div class="mp2-eff-head mp2-mode-head"><span>Modo</span></div>` + modes.map(v => {
+    effort.insertAdjacentHTML('beforeend', `<div class="mp2-group mp2-mode-group"><div class="mp2-eff-head mp2-mode-head"><span>Modo</span></div><div class="mp2-opts">` + modes.map(v => {
       const info = EXECUTION_MODES[v];
       return `<button type="button" class="mp2-eff mp2-mode${v === current ? ' on' : ''}" data-mode="${v}" title="${escapeHtml(desc[v])}"><span class="mp2-mode-ic">${info.icon}</span><span>${escapeHtml(info.label)}</span>${v === current ? '<svg class="mp2-check"><use href="#i-check"/></svg>' : ''}</button>`;
-    }).join(''));
+    }).join('') + '</div></div>');
   };
 
   const draw = () => { drawRail(); drawEngine(); drawList(); drawEffort(); drawMode(); place(); };
@@ -4077,6 +4081,7 @@ function openModelPicker() {
     else if (t.dataset.effort) { selectedEffort = t.dataset.effort; writePref('bluechat_effort', selectedEffort); updateModelTrigger(); drawEffort(); drawMode(); }
     else if (t.dataset.mode) { setPermissionMode(t.dataset.mode, null, EXECUTION_MODES[t.dataset.mode]?.label); drawEffort(); drawMode(); }
     else if (t.dataset.backend) { if (providersStatus.gemini?.backend !== t.dataset.backend) { await setGeminiBackend(t.dataset.backend); draw(); } }
+    else if (t.dataset.act === 'done') closeModelPicker();
     else if (t.dataset.act === 'add') { closeModelPicker(); openCustomModelModal(); }
     else if (t.dataset.act === 'sync') { closeModelPicker(); handleSyncModels(); }
     else if (t.classList.contains('mp2-row')) {
@@ -4094,6 +4099,17 @@ function openModelPicker() {
     else if (e.key === 'Escape') { e.preventDefault(); closeModelPicker(); }
   });
 
+  // Trampa de foco: Tab no sale del panel; Esc cierra desde cualquier control
+  panel.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); closeModelPicker(); return; }
+    if (e.key !== 'Tab') return;
+    const f = [...panel.querySelectorAll('button, input, [tabindex]:not([tabindex="-1"])')].filter(el => !el.disabled && el.offsetParent !== null);
+    if (!f.length) return;
+    const first = f[0], last = f[f.length - 1];
+    if (e.shiftKey && (document.activeElement === first || document.activeElement === panel)) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  });
+
   document.body.appendChild(root);
   mpOpen = root;
   // Si el cuadro de texto se mueve (p. ej. al pasar del inicio a la conversación), el selector lo sigue
@@ -4108,7 +4124,8 @@ function openModelPicker() {
   requestAnimationFrame(follow);
   btnModelTrigger?.setAttribute('aria-expanded', 'true');
   draw();
-  if (!mobileQuery.matches) search.focus();
+  // Foco inicial en el panel; en escritorio directamente en la búsqueda (en móvil abriría el teclado)
+  if (!mobileQuery.matches) search.focus(); else panel.focus({ preventScroll: true });
   list.querySelector('.mp2-row.selected')?.scrollIntoView({ block: 'nearest' });
 }
 

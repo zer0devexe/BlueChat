@@ -3911,6 +3911,11 @@ kbd {
 .mp2-foot { grid-area: foot; display: flex; justify-content: flex-end; gap: 4px; padding: 6px 8px; border-top: 1px solid var(--border); }
 .mp2-link { display: inline-flex; align-items: center; gap: 6px; border: none; background: transparent; color: var(--muted); font-size: 0.78rem; padding: 4px 8px; border-radius: 7px; }
 .mp2-link:hover { background: var(--hover); color: var(--text); }
+.mp2:focus { outline: none; }
+.mp2-grip { display: none; }
+.mp2-done { display: none; }
+/* Sin acciones de admin, en escritorio el pie sobra (Listo solo existe en móvil) */
+.mp2-foot.no-admin { display: none; }
 .mp2-link svg { width: 13px; height: 13px; }
 
 /* Móvil: hoja inferior; proveedores arriba y razonamiento en una fila */
@@ -3937,11 +3942,22 @@ kbd {
   .mp2-row { min-height: 44px; font-size: 0.94rem; }
   .mp2-fav { opacity: 1; color: var(--subtle); width: 34px; height: 34px; }
   .mp2-kbd { display: none; }
-  .mp2-effort { display: flex; align-items: center; gap: 4px; overflow-x: auto; border-left: none; border-top: 1px solid var(--border); padding: 8px 10px; scrollbar-width: none; }
-  .mp2-eff-head { display: none; }
-  .mp2-eff { width: auto; flex-shrink: 0; min-height: 32px; padding: 5px 12px; border: 1px solid var(--border); border-radius: 999px; gap: 6px; }
+  .mp2 { grid-template-rows: auto auto minmax(0, 1fr) auto auto; grid-template-areas: "grip" "rail" "main" "effort" "foot"; }
+  .mp2-grip { display: block; grid-area: grip; justify-self: center; width: 36px; height: 4px; margin: 8px 0 0; border-radius: 999px; background: var(--border-strong); }
+  .mp2-search input { font-size: 16px; }
+  /* Razonamiento y Modo: dos filas etiquetadas */
+  .mp2-effort { display: flex; flex-direction: column; gap: 6px; border-left: none; border-top: 1px solid var(--border); padding: 8px 10px; overflow: visible; }
+  .mp2-group { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .mp2-effort .mp2-eff-head { flex: 0 0 96px; padding: 0; margin: 0; border: none; font-size: 0.78rem; }
+  .mp2-eff-model { display: none; }
+  .mp2-opts { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; min-width: 0; }
+  .mp2-eff { width: auto; flex-shrink: 0; min-height: 36px; padding: 5px 12px; border: 1px solid var(--border); border-radius: 999px; gap: 6px; }
   .mp2-eff.on { background: var(--active); border-color: var(--border-strong); }
-  .mp2-effort .mp2-empty { padding: 4px; }
+  .mp2-eff .mp2-check { display: none; }
+  .mp2-effort .mp2-empty { padding: 4px; text-align: left; }
+  /* Pie fijo con Listo */
+  .mp2-foot, .mp2-foot.no-admin { display: flex; align-items: center; justify-content: flex-start; padding: 8px 12px; }
+  .mp2-done { display: inline-flex; align-items: center; justify-content: center; margin-left: auto; min-height: 44px; min-width: 96px; padding: 0 18px; border: none; border-radius: 12px; background: var(--accent); color: #fff; font-weight: 600; font-size: 0.95rem; }
 }
 
 .raptor-mark {

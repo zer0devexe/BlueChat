@@ -6501,4 +6501,10 @@ img.server-dot-betachat { background: #0b1220; filter: hue-rotate(60deg) saturat
   .empty-action,
   .provider-usage-chips .chip-btn { min-height: 44px; }
   .empty-actions { gap: 6px; }
+  /* Botones de icono del cuadro de texto: 44px también (enviar, detener, micrófono, +) */
+  .composer .composer-plus,
+  .composer .btn-voice,
+  .composer .btn-send-claude,
+  .composer .btn-stop-task { width: 44px; height: 44px; }
+  .composer .btn-stop-task { border-radius: 10px; }
 }

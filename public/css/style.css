@@ -3916,7 +3916,9 @@ kbd {
 .mp2-foot { grid-area: foot; display: flex; justify-content: flex-end; gap: 4px; padding: 6px 8px; border-top: 1px solid var(--border); }
 .mp2-link { display: inline-flex; align-items: center; gap: 6px; border: none; background: transparent; color: var(--muted); font-size: 0.78rem; padding: 4px 8px; border-radius: 7px; }
 .mp2-link:hover { background: var(--hover); color: var(--text); }
-.mp2:focus { outline: none; }
+.mp2:focus:not(:focus-visible) { outline: none; }
+/* El panel (tabindex=-1) recibe el foco al abrir en móvil: anillo interior, la hoja toca los bordes de la pantalla */
+.mp2[tabindex]:focus-visible:not(#prompt-input) { outline-offset: -4px; border-radius: 14px; }
 .mp2-grip { display: none; }
 .mp2-done { display: none; }
 /* Sin acciones de admin, en escritorio el pie sobra (Listo solo existe en móvil) */
@@ -3955,7 +3957,8 @@ kbd {
   .mp2-group { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .mp2-effort .mp2-eff-head { flex: 0 0 96px; padding: 0; margin: 0; border: none; font-size: 0.78rem; }
   .mp2-eff-model { display: none; }
-  .mp2-opts { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; min-width: 0; }
+  /* padding + margen negativo: el anillo de foco de los chips no se recorta al desplazar en horizontal */
+  .mp2-opts { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; min-width: 0; padding: 4px; margin: -4px; }
   .mp2-eff { width: auto; flex-shrink: 0; min-height: 44px; padding: 5px 14px; border: 1px solid var(--border); border-radius: 999px; gap: 6px; }
   .mp2-eff.on { background: var(--active); border-color: var(--border-strong); }
   .mp2-eff .mp2-check { display: none; }
@@ -6490,7 +6493,9 @@ img.server-dot-betachat { background: #0b1220; filter: hue-rotate(60deg) saturat
 }
 .composer .btn-send-claude:hover { background: var(--accent-strong); }
 
-:where(button, a, summary, input, select, [tabindex]):focus-visible {
+/* Anillo de foco: la especificidad (id del :not) supera a los `outline: none` de cada componente.
+   El cuadro de texto principal queda fuera: su foco ya lo marca el borde luminoso de .input-card. */
+:is(button, a, summary, input, select, textarea, [tabindex], [role="button"]):focus-visible:not(#prompt-input) {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }

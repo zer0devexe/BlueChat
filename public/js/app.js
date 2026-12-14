@@ -2568,7 +2568,8 @@ async function handleSlashSync() {
   `);
 
   try {
-    const res = await authFetch('/api/models/sync', { method: 'POST' });
+    // ?catalogs=1: también vuelve a leer los catálogos de Codex, Gemini y Antigravity (solo admin)
+    const res = await authFetch('/api/models/sync?catalogs=1', { method: 'POST' });
     const data = await res.json();
     if (data.success) {
       await loadModels();
@@ -3799,7 +3800,7 @@ async function deleteCustomModel(id) {
 
 async function handleSyncModels() {
   try {
-    const res = await authFetch('/api/models/sync', { method: 'POST' });
+    const res = await authFetch('/api/models/sync?catalogs=1', { method: 'POST' });
     const data = await res.json();
     if (data.success) {
       applyModelsList(data.models, data.defaultModel);

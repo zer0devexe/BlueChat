@@ -813,16 +813,23 @@ function resolveModelsCredential(clientKey = null) {
   return oauthToken ? { oauthToken } : null;
 }
 
-async function runModelsSync(clientKey = null, reason = 'manual') {
+async function runModelsSync(clientKey = null, reason = 'manual', { refreshCatalogs = false } = {}) {
   await refreshPricing();
-  const result = await syncModelsFromAnthropic(resolveModelsCredential(clientKey));
+  // Con refreshCatalogs, además se vuelven a leer ya los catálogos de Codex, Gemini y Antigravity (sin caché)
+  const [result] = await Promise.all([
+    syncModelsFromAnthropic(resolveModelsCredential(clientKey)),
+    refreshCatalogs
+      ? refreshProviderCatalogs().catch(err => console.warn(`[modelos] No se pudieron recargar los catálogos: ${err.message}`))
+      : null
+  ]);
   if (result.models) result.models = catalog(result.models);
+  if (refreshCatalogs) broadcastModelsUpdated();
   if (result.success) {
     const changes = result.addedCount || result.removedCount
       ? ` (+${result.addedCount} / -${result.removedCount})`
       : ' (sin cambios)';
     console.log(`[modelos] Sincronizados desde Anthropic [${reason}]: ${result.models.map(m => m.id).join(', ')}${changes}`);
-    if (result.addedCount || result.removedCount) {
+    if (!refreshCatalogs && (result.addedCount || result.removedCount)) {
       broadcast({ type: 'models_updated', models: result.models, defaultModel: result.defaultModel });
     }
   } else if (reason !== 'manual') {
@@ -833,7 +840,9 @@ async function runModelsSync(clientKey = null, reason = 'manual') {
 
 app.post('/api/models/sync', requireAuth, async (req, res) => {
   const clientKey = req.headers['x-claude-api-key'] || req.body?.apiKey || null;
-  const result = await runModelsSync(clientKey, 'manual');
+  // El botón Sincronizar del admin fuerza también los catálogos de ChatGPT y Gemini (al abrir la app, no)
+  const refreshCatalogs = req.user?.role === 'admin' && req.query.catalogs === '1';
+  const result = await runModelsSync(clientKey, 'manual', { refreshCatalogs });
   res.json(result);
 });
 

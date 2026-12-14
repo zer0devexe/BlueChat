@@ -4102,6 +4102,16 @@ function openModelPicker() {
     panel.style.top = `${Math.max(8, top)}px`;
   };
 
+  // Al repintar se destruye el control que tenía el foco: sin esto el foco caería en <body> y Tab/Esc
+  // dejarían de actuar sobre el panel. Se devuelve al mismo control (o al panel/búsqueda si ya no existe).
+  const keepFocusInside = (t) => {
+    if (mpOpen !== root || panel.contains(document.activeElement)) return;
+    const key = ['tab', 'fav', 'effort', 'mode', 'backend'].find(k => t.dataset[k] !== undefined);
+    const sel = key ? `[data-${key}="${CSS.escape(t.dataset[key])}"]` : null;
+    sel && panel.querySelector(sel)?.focus({ preventScroll: true });
+    if (!panel.contains(document.activeElement)) (mobileQuery.matches ? panel : search).focus({ preventScroll: true });
+  };
+
   root.addEventListener('click', async (e) => {
     if (e.target === root) { closeModelPicker(); return; }
     e.stopPropagation();
@@ -4120,6 +4130,7 @@ function openModelPicker() {
       // Se queda abierto para poder ajustar el razonamiento; se cierra fuera o con Esc
       if (m && mpChoose(m)) { drawList(); drawEffort(); drawMode(); }
     }
+    keepFocusInside(t);
   });
   search.addEventListener('input', () => { active = search.value.trim() ? 0 : -1; drawRail(); drawEngine(); drawList(); });
   search.addEventListener('keydown', (e) => {

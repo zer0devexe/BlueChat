@@ -95,12 +95,18 @@
   color-scheme: dark;
 }
 
-:root[data-accent="cyan"] { --accent: #0e9fb3; --accent-strong: #0b8496; }
-:root[data-accent="forest"] { --accent: #16a34a; --accent-strong: #11833b; }
-:root[data-accent="violet"] { --accent: #9b5cf6; --accent-strong: #8443e6; }
-:root[data-accent="rose"] { --accent: #e5487a; --accent-strong: #c93563; }
+:root[data-accent="cyan"] { --accent: #0a7b8c; --accent-strong: #086877; }
+:root[data-accent="forest"] { --accent: #15803d; --accent-strong: #116a32; }
+:root[data-accent="violet"] { --accent: #7c3aed; --accent-strong: #6a2fd0; }
+:root[data-accent="rose"] { --accent: #d12f66; --accent-strong: #b3254f; }
 :root[data-accent="graphite"] { --accent: #52525b; --accent-strong: #3f3f46; }
-:root[data-theme="dark"][data-accent="graphite"] { --accent: #d4d4d8; --accent-strong: #f4f4f5; --accent-contrast: #09090b; }
+/* Tema oscuro: acentos claros con texto oscuro (>= 4.5:1 en reposo y al pasar el cursor) */
+:root[data-theme="dark"] { --accent-contrast: #09090b; }
+:root[data-theme="dark"][data-accent="cyan"] { --accent: #0e9fb3; --accent-strong: #2bb8cc; }
+:root[data-theme="dark"][data-accent="forest"] { --accent: #16a34a; --accent-strong: #34c26b; }
+:root[data-theme="dark"][data-accent="violet"] { --accent: #9b5cf6; --accent-strong: #b182f8; }
+:root[data-theme="dark"][data-accent="rose"] { --accent: #e5487a; --accent-strong: #ee6b94; }
+:root[data-theme="dark"][data-accent="graphite"] { --accent: #d4d4d8; --accent-strong: #f4f4f5; }
 
 :root[data-chat-font="serif"] { --font-chat: var(--font-serif); }
 :root[data-chat-font="mono"] { --font-chat: var(--font-mono); }
@@ -4248,7 +4254,7 @@ kbd {
   margin: -2px -2px -2px -3px;
   border-radius: 7px;
   background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 55%, #22B5E8));
-  color: #fff;
+  color: var(--accent-contrast);
   box-shadow: 0 4px 10px -4px color-mix(in srgb, var(--accent) 80%, transparent);
 }
 
@@ -4265,7 +4271,7 @@ kbd {
   width: 28px;
   height: 28px;
   background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 55%, #22B5E8));
-  color: #fff;
+  color: var(--accent-contrast);
   font-size: 0.78rem;
 }
 
@@ -4623,7 +4629,7 @@ igual en carpeta,
   height: 28px;
   border: none;
   border-radius: 8px;
-  color: #fff;
+  color: var(--accent-contrast);
 }
 
 .main-app-empty .sidebar-nav .nav-item-new,
@@ -5183,7 +5189,7 @@ igual en carpeta,
 .bc-dialog-btn.primary {
   border: none;
   background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 55%, #22B5E8));
-  color: #fff;
+  color: var(--accent-contrast);
   font-weight: 600;
   box-shadow: 0 8px 20px -8px color-mix(in srgb, var(--accent) 80%, transparent);
 }

@@ -3976,19 +3976,25 @@ function mpSetBackgroundInert(on) {
   if (app) app.inert = on;
 }
 
-function closeModelPicker() {
+// restoreFocus: solo cuando el cierre viene de una acción del usuario dentro del selector (Esc, Listo,
+// elegir con Intro, tocar fuera, arrastrar la hoja). Al cambiar el ancho de la ventana, con Ctrl+1…9
+// mientras se escribe o al abrir 'Añadir modelo' no se toca el foco: lo gestiona quien lo provoca.
+function closeModelPicker({ restoreFocus = false } = {}) {
   if (!mpOpen) return;
+  const active = document.activeElement;
+  const focusWasInside = !active || active === document.body || mpOpen.contains(active);
+  mpOpen._cleanup?.();
   mpOpen.remove();
   mpOpen = null;
   mpSetBackgroundInert(false);
   btnModelTrigger?.setAttribute('aria-expanded', 'false');
-  // Devolver el foco al botón; en móvil sin abrir el teclado (no es un campo de texto)
-  btnModelTrigger?.focus({ preventScroll: true });
+  // En móvil sin abrir el teclado (el botón no es un campo de texto)
+  if (restoreFocus && focusWasInside) btnModelTrigger?.focus({ preventScroll: true });
 }
 
 function openModelPicker() {
   closeAllDropdowns();
-  if (mpOpen) { closeModelPicker(); return; }
+  if (mpOpen) { closeModelPicker({ restoreFocus: true }); return; }
   if (mobileQuery.matches) document.activeElement?.blur?.();
   mpLastWidth = innerWidth;
   const providers = MP_PROVIDERS.filter(p => availableModelsList.some(m => mpProviderOf(m) === p.id));
@@ -4129,7 +4135,7 @@ function openModelPicker() {
   };
 
   root.addEventListener('click', async (e) => {
-    if (e.target === root) { closeModelPicker(); return; }
+    if (e.target === root) { closeModelPicker({ restoreFocus: true }); return; }
     e.stopPropagation();
     const t = e.target.closest('[data-tab],[data-fav],[data-effort],[data-mode],[data-backend],[data-act],.mp2-row');
     if (!t) return;
@@ -4138,9 +4144,9 @@ function openModelPicker() {
     else if (t.dataset.effort) { selectedEffort = t.dataset.effort; writePref('bluechat_effort', selectedEffort); updateModelTrigger(); drawEffort(); drawMode(); showActiveChips(); }
     else if (t.dataset.mode) { setPermissionMode(t.dataset.mode, null, EXECUTION_MODES[t.dataset.mode]?.label); drawEffort(); drawMode(); showActiveChips(); }
     else if (t.dataset.backend) { if (providersStatus.gemini?.backend !== t.dataset.backend) { await setGeminiBackend(t.dataset.backend); draw(); } }
-    else if (t.dataset.act === 'done') closeModelPicker();
+    else if (t.dataset.act === 'done') closeModelPicker({ restoreFocus: true });
     else if (t.dataset.act === 'add') { closeModelPicker(); openCustomModelModal(); }
-    else if (t.dataset.act === 'sync') { closeModelPicker(); handleSyncModels(); }
+    else if (t.dataset.act === 'sync') { closeModelPicker({ restoreFocus: true }); handleSyncModels(); }
     else if (t.classList.contains('mp2-row')) {
       const m = availableModelsList.find(x => x.id === t.dataset.id);
       // Se queda abierto para poder ajustar el razonamiento; se cierra fuera o con Esc
@@ -4158,13 +4164,13 @@ function openModelPicker() {
       const m = rows[active >= 0 ? active : 0];
       if (m) { mpToggleFavorite(m.id); drawList(); }
     }
-    else if (e.key === 'Enter') { e.preventDefault(); const m = rows[active >= 0 ? active : 0]; if (m && mpChoose(m)) closeModelPicker(); }
-    else if (e.key === 'Escape') { e.preventDefault(); closeModelPicker(); }
+    else if (e.key === 'Enter') { e.preventDefault(); const m = rows[active >= 0 ? active : 0]; if (m && mpChoose(m)) closeModelPicker({ restoreFocus: true }); }
+    else if (e.key === 'Escape') { e.preventDefault(); closeModelPicker({ restoreFocus: true }); }
   });
 
   // Trampa de foco: Tab no sale del panel; Esc cierra desde cualquier control
   panel.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { e.preventDefault(); closeModelPicker(); return; }
+    if (e.key === 'Escape') { e.preventDefault(); closeModelPicker({ restoreFocus: true }); return; }
     if (e.key !== 'Tab') return;
     const f = [...panel.querySelectorAll('button, input, [tabindex]:not([tabindex="-1"])')].filter(el => !el.disabled && el.offsetParent !== null);
     if (!f.length) return;

@@ -3918,7 +3918,7 @@ kbd {
 .mp2-link:hover { background: var(--hover); color: var(--text); }
 .mp2:focus:not(:focus-visible) { outline: none; }
 /* El panel (tabindex=-1) recibe el foco al abrir en móvil: anillo interior, la hoja toca los bordes de la pantalla */
-.mp2[tabindex]:focus-visible:not(#prompt-input) { outline-offset: -4px; border-radius: 14px; }
+.mp2[tabindex]:focus-visible:not(#prompt-input) { outline-offset: -4px; }
 .mp2-grip { display: none; }
 .mp2-done { display: none; }
 /* Sin acciones de admin, en escritorio el pie sobra (Listo solo existe en móvil) */

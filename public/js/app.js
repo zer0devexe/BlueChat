@@ -1883,8 +1883,7 @@ function buildWorkTrace() {
       <span class="wt-ind" aria-hidden="true"></span>
       <span class="wt-label">Pensando…</span>
       <span class="wt-count"></span>
-      <span class="wt-timer" hidden></span>
-      <span class="wt-live sr-only" aria-live="polite"></span>
+      <span class="wt-timer" hidden aria-hidden="true"></span>
       <svg class="wt-chevron" aria-hidden="true"><use href="#i-chevron-down"/></svg>
     </summary>
     <div class="wt-body">
@@ -1897,10 +1896,11 @@ function buildWorkTrace() {
   return el;
 }
 
-// Solo los cambios de fase se anuncian (no cada paso ni cada segundo)
-function traceAnnounce(trace, text) {
-  const live = trace?.querySelector('.wt-live');
-  if (live && live.textContent !== text) live.textContent = text;
+// Solo los cambios de fase se anuncian (no cada paso ni cada segundo). La región vive en el HTML
+// (#trace-live) para existir antes del primer aviso y sobrevivir cuando el rastro vacío se elimina.
+function traceAnnounce(text) {
+  const live = document.getElementById('trace-live');
+  if (live && text && live.textContent !== text) live.textContent = text;
 }
 
 // Temporizador en vivo a la derecha del resumen mientras trabaja
@@ -1947,7 +1947,8 @@ function traceRefresh(trace) {
   trace.querySelector('.wt-count').textContent = steps.length ? `· ${pluralSteps(steps.length)}` : '';
   const waiting = !!trace.querySelector('.wt-step.is-waiting');
   trace.classList.toggle('has-waiting', waiting);
-  if (trace.classList.contains('is-running')) traceAnnounce(trace, waiting ? 'Esperando permiso' : 'Trabajando');
+  // 'Esperando permiso' ya lo anuncia el panel de permisos (aria-live): aquí no se repite
+  if (trace.classList.contains('is-running') && !waiting) traceAnnounce('Trabajando');
 }
 
 function traceSetThinking(trace, text) {
@@ -1958,10 +1959,14 @@ function traceSetThinking(trace, text) {
 }
 
 // Cerrar el rastro: se pliega y resume "Hecho · N pasos · Xs". Sin pasos ni razonamiento, desaparece.
-function traceFinish(trace, status = 'done', durationMs = 0) {
+// announce: solo al terminar una respuesta en vivo (no al pintar el historial). 'Error' no se anuncia
+// si ya sale el aviso role=alert de la tarea.
+function traceFinish(trace, status = 'done', durationMs = 0, announce = false) {
   if (!trace) return;
   clearInterval(trace._timer);
   trace.querySelector('.wt-timer').hidden = true;
+  const head = { done: 'Hecho', error: 'Error', canceled: 'Detenido' }[status] || 'Hecho';
+  if (announce) traceAnnounce(head);
   trace.querySelectorAll('.wt-step.is-running, .wt-step.is-waiting').forEach(li => setStepStatus(li, 'done'));
   const n = trace.querySelectorAll('.wt-step').length;
   const hasThinking = !trace.querySelector('.wt-thinking').hidden;
@@ -1970,7 +1975,6 @@ function traceFinish(trace, status = 'done', durationMs = 0) {
   trace.classList.add('is-finished', `is-${status}`);
   trace.open = false;
   const secs = durationMs > 0 ? Math.max(1, Math.round(durationMs / 1000)) : 0;
-  const head = { done: 'Hecho', error: 'Error', canceled: 'Detenido' }[status] || 'Hecho';
   // Acabó bien pero algún paso falló: se cuenta como aviso en ámbar
   const errs = status === 'done' ? trace.querySelectorAll('.wt-step.is-error').length : 0;
   trace.classList.toggle('has-error', errs > 0);
@@ -1978,7 +1982,6 @@ function traceFinish(trace, status = 'done', durationMs = 0) {
   trace.querySelector('.wt-label').textContent = head;
   trace.querySelector('.wt-count').innerHTML = `· ${escapeHtml(parts.join(' · '))}` +
     (errs ? ` · <span class="wt-warn">${errs} ${errs === 1 ? 'aviso' : 'avisos'}</span>` : '');
-  traceAnnounce(trace, head);
 }
 
 function assistantRowHtml(bodyHtml = '') {
@@ -2004,7 +2007,7 @@ function startStreamingAssistant() {
   currentTrace.classList.add('is-running');
   currentTraceStart = Date.now();
   traceStartTimer(currentTrace, currentTraceStart);
-  traceAnnounce(currentTrace, 'Trabajando');
+  traceAnnounce('Trabajando');
   row.querySelector('.msg-bubble').prepend(currentTrace);
 
   messagesContainer.appendChild(row);
@@ -2794,9 +2797,9 @@ function renderMessageQueue() {
 }
 
 // Marcar como terminadas las herramientas que no recibieron resultado (fin de tarea, error o cancelación)
-function finishToolCards(status = 'done') {
+function finishToolCards(status = 'done', { announce = true } = {}) {
   currentToolCards.clear();
-  traceFinish(currentTrace, status, currentTraceStart ? Date.now() - currentTraceStart : 0);
+  traceFinish(currentTrace, status, currentTraceStart ? Date.now() - currentTraceStart : 0, announce && !!currentTrace);
   currentTrace = null;
 }
 
@@ -2953,7 +2956,8 @@ function handleWsMessage(data) {
       break;
 
     case 'task_error':
-      finishToolCards('error');
+      // Con aviso role=alert ('Error: …') el rastro no repite 'Error'
+      finishToolCards('error', { announce: !currentTextElement });
       if (currentTextElement) {
         currentTextElement.style.display = '';
         currentTextElement.innerHTML += `<div class="task-error" role="alert">

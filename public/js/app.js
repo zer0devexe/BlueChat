@@ -879,7 +879,7 @@ function bcDialog({ title, message = '', input = null, confirmText = 'Aceptar', 
   });
 }
 
-// Proyectos del usuario (nombre + carpeta), como en ChatGPT
+// Proyectos del usuario (nombre + carpeta)
 let userProjects = [];
 let activeProjectName = null;
 let projectsCollapsed = readPref('bluechat_projects_collapsed', '') === '1';
@@ -933,7 +933,7 @@ async function patchSession(id, patch) {
   }
 }
 
-// Título largo: al pasar el ratón se desliza hasta el final (como en ChatGPT)
+// Título largo: al pasar el ratón se desliza hasta el final
 function setupTitleMarquee(item) {
   const wrap = item.querySelector('.session-title-wrap');
   const text = item.querySelector('.session-title-text');
@@ -1977,7 +1977,7 @@ function appendAssistantMsgStatic(msg) {
   appendCostFooter(row, msg.cost);
 }
 
-// Archivos que ha creado la respuesta (como en ChatGPT): tarjeta para abrir o descargar; las imágenes, con miniatura
+// Archivos que ha creado la respuesta: tarjeta para abrir o descargar; las imágenes, con miniatura
 const FILE_KIND_LABEL = { pdf: 'PDF', doc: 'Documento', sheet: 'Hoja de cálculo', slides: 'Presentación', image: 'Imagen' };
 function appendFileCards(row, files) {
   if (!row || !Array.isArray(files) || !files.length) return;

@@ -8,16 +8,16 @@
    -------------------------------------------------------------------------- */
 :root {
   /* Superficies (tema claro) */
-  --bg: #fafafa;
-  --bg-sidebar: #f4f4f5;
+  --bg: #f6f8fc;
+  --bg-sidebar: #edf2f9;
   --surface: #ffffff;
-  --surface-2: #f0f0f2;
+  --surface-2: #e9eff8;
   --hover: rgba(9, 9, 11, 0.05);
   --active: #e9e9ec;
   --overlay: rgba(9, 9, 11, 0.36);
 
-  --border: #e4e4e7;
-  --border-strong: #d4d4d8;
+  --border: #dce4f0;
+  --border-strong: #c9d4e5;
 
   --text: #09090b;
   --text-2: #3f3f46;
@@ -62,16 +62,16 @@
 }
 
 :root[data-theme="dark"] {
-  --bg: #0b0b0d;
-  --bg-sidebar: #08080a;
-  --surface: #161619;
-  --surface-2: #1f1f23;
+  --bg: #0a0f1a;
+  --bg-sidebar: #070b14;
+  --surface: #111827;
+  --surface-2: #182235;
   --hover: rgba(255, 255, 255, 0.05);
   --active: #26262b;
   --overlay: rgba(0, 0, 0, 0.62);
 
-  --border: #232327;
-  --border-strong: #34343a;
+  --border: #1f2b42;
+  --border-strong: #2e3d5a;
 
   --text: #fafafa;
   --text-2: #d4d4d8;
@@ -2105,7 +2105,7 @@ kbd {
   transform: none;
 }
 
-/* En la pantalla de inicio los menús de la caja se abren hacia abajo, como en claude.ai */
+/* En la pantalla de inicio los menús de la caja se abren hacia abajo */
 .main-app-empty .composer .dropdown-menu {
   bottom: auto;
   top: calc(100% + 8px);
@@ -4502,17 +4502,6 @@ kbd {
   font-size: 2.4rem;
 }
 
-/* Conversación: los mensajes del usuario con un toque de la marca */
-.msg-row.user .msg-bubble {
-  background: color-mix(in srgb, var(--accent) 9%, var(--surface));
-  border: 1px solid color-mix(in srgb, var(--accent) 16%, var(--border));
-}
-
-/* Barra lateral: conversación activa con fondo de la marca */
-.session-item.active {
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
-}
-
 .session-item:hover {
   background: color-mix(in srgb, var(--accent) 6%, var(--hover));
 }
@@ -5079,65 +5068,13 @@ kbd {
   height: 18px;
 }
 
-/* Bandeja de opciones pegada debajo del cuadro de texto */
+/* Proyecto, estilo y adjuntar van dentro de la tarjeta (banda inferior, a la izquierda) */
 .composer-toolbar {
-  margin: -22px 12px 0;
-  padding: 30px 8px 7px;
-  background: color-mix(in srgb, var(--surface) 55%, var(--bg));
-  border: 1px solid var(--border);
-  border-top: none;
-  border-radius: 0 0 20px 20px;
-  justify-content: flex-start;
-}
-
-.composer-toolbar .toolbar-right:empty {
-  display: none;
-}
-
-.composer-toolbar .toolbar-left {
-  gap: 2px;
-  flex-wrap: nowrap;
-  overflow: visible; /* con auto recortaba los menús de Carpeta y Estilo */
-}
-
-.composer-toolbar .chip-btn,
-.composer-toolbar .toolbar-left .chip-btn {
-  height: 30px;
-  gap: 7px;
-  padding: 0 9px;
-  border: none;
-  border-radius: 9px;
-  background: transparent;
-  box-shadow: none;
-  color: var(--text-2);
-  font-size: 0.84rem;
-  font-weight: 400;
-}
-
-.composer-toolbar .chip-btn:hover,
-.composer-toolbar .custom-dropdown.open > .chip-btn {
-  border: none;
-  background: var(--hover);
-  box-shadow: none;
-  color: var(--text);
-}
-
-.composer-toolbar .chip-btn .chip-lead {
-  width: 16px;
-  height: 16px;
-  color: currentColor;
-}
-
-.composer-toolbar .chip-btn .chevron-icon {
-  display: none;
-}
-
-.composer-toolbar .toolbar-right {
   display: none;
 }
 
 /* --------------------------------------------------------------------------
-   Aspecto 2.4: barra lateral solo con chats y proyectos (como en ChatGPT)
+   Aspecto 2.4: barra lateral solo con chats y proyectos
    -------------------------------------------------------------------------- */
 /* En escritorio, los accesos ya están en la columna de iconos */
 @media (min-width: 769px) {
@@ -6432,7 +6369,7 @@ img.server-dot-betachat { background: #0b1220; filter: hue-rotate(60deg) saturat
 @keyframes step-spin { to { transform: rotate(360deg); } }
 
 /* --------------------------------------------------------------------------
-   Archivos creados en la respuesta (tarjetas como en ChatGPT)
+   Archivos creados en la respuesta (tarjetas)
    -------------------------------------------------------------------------- */
 .chat-files { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
 .chat-file {
@@ -6558,4 +6495,153 @@ img.server-dot-betachat { background: #0b1220; filter: hue-rotate(60deg) saturat
   }
   .file-panel-body { padding: 12px; }
   .file-doc { padding: 20px 18px; }
+}
+
+/* ==========================================================================
+   Aspecto 3: identidad propia (tinte azul frío, tarjeta de dos bandas,
+   lectura cómoda). Los ajustes de móvil de este bloque van al final.
+   ========================================================================== */
+
+/* Barra lateral: conversación activa con una barra vertical azul, sin pastilla */
+.session-item.active {
+  background: transparent;
+  color: var(--text);
+}
+
+.session-item.active::before {
+  top: 7px;
+  bottom: 7px;
+  width: 2px;
+  border-radius: 2px;
+}
+
+.session-item.active:hover {
+  background: var(--hover);
+}
+
+/* Cuadro de texto: una tarjeta, texto arriba y controles abajo */
+.input-card-footer {
+  gap: 8px;
+}
+
+.input-meta-left {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.input-meta-left .toolbar-left {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  overflow: visible; /* con auto se recortarían los menús de Carpeta y Estilo */
+}
+
+.input-meta-left .toolbar-left .chip-btn {
+  height: 32px;
+  gap: 6px;
+  padding: 0 9px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+  font-size: 0.84rem;
+  font-weight: 400;
+}
+
+.input-meta-left .toolbar-left .chip-btn:hover,
+.input-meta-left .toolbar-left .custom-dropdown.open > .chip-btn {
+  border: none;
+  background: var(--hover);
+  box-shadow: none;
+  color: var(--text);
+}
+
+.input-meta-left .toolbar-left .chip-lead {
+  width: 16px;
+  height: 16px;
+  color: currentColor;
+}
+
+.input-meta-left .toolbar-left .chevron-icon {
+  display: none;
+}
+
+.input-meta-left .ws-name-text {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Chip de modelo con el icono del proveedor */
+.input-card .model-trigger-icon {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+}
+
+.input-card .model-trigger-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.input-card .model-selector-btn {
+  gap: 7px;
+  padding-left: 5px;
+}
+
+/* Mensajes: el del usuario con azul tenue y esquina propia; la respuesta sin cabecera */
+.msg-row.user .msg-bubble {
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 14%, var(--border));
+  border-radius: 16px 16px 6px 16px;
+  padding: 9px 15px;
+  font-size: 0.95rem;
+  line-height: 1.6;
+}
+
+/* Respuesta: solo una marca pequeña, sin avatar grande ni nombre */
+.msg-row.assistant .assistant-head {
+  margin-bottom: 4px;
+}
+
+.msg-row.assistant .claude-avatar-mini,
+.msg-row.assistant .dino-mini {
+  width: 18px;
+  height: 18px;
+  opacity: 0.85;
+}
+
+.msg-row.assistant .assistant-name {
+  display: none;
+}
+
+.msg-row.assistant .msg-bubble {
+  position: relative;
+  font-size: 0.95rem;
+  line-height: 1.65;
+}
+
+.msg-row.assistant .text-body {
+  max-width: 72ch;
+}
+
+@media (max-width: 768px) {
+  /* En el móvil los chips viven en el «+»: aquí solo queda el «+» */
+  .input-meta-left .toolbar-left {
+    display: none;
+  }
+}
+
+/* El comando del rastro no es un bloque de código del mensaje */
+.msg-bubble .work-trace code.wt-cmd {
+  background: none;
+  border: none;
+  padding: 0;
+  border-radius: 0;
 }

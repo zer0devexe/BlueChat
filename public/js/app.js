@@ -1571,7 +1571,8 @@ function resumeLiveTask(live) {
   if (msg.time) currentTraceStart = msg.time;
   for (const t of msg.tools || []) {
     if (t.subagent) continue;
-    const step = traceAddStep(currentTrace, t);
+    const step = traceAddStep(currentTrace, { ...t, status: t.status === 'error' ? 'running' : t.status });
+    if (t.status === 'error') setStepStatus(step, 'error', t.error || '');
     if (t.status === 'running' && t.id) currentToolCards.set(t.id, step);
   }
   if (msg.thinking) {
@@ -1966,7 +1967,10 @@ function appendAssistantMsgStatic(msg) {
   if (tools.length || msg.thinking) {
     const trace = buildWorkTrace();
     // Una herramienta que quedó en 'running' en el historial ya no se está ejecutando
-    tools.forEach(t => traceAddStep(trace, { ...t, status: t.status === 'error' ? 'error' : 'done' }));
+    tools.forEach(t => {
+      const step = traceAddStep(trace, { ...t, status: 'done' });
+      if (t.status === 'error') setStepStatus(step, 'error', t.error || '');
+    });
     if (msg.thinking) traceSetThinking(trace, msg.thinking);
     row.querySelector('.msg-bubble').prepend(trace);
     traceFinish(trace, msg.status === 'error' ? 'error' : 'done', msg.duration || 0);
@@ -4092,6 +4096,16 @@ function openModelPicker() {
 
   document.body.appendChild(root);
   mpOpen = root;
+  // Si el cuadro de texto se mueve (p. ej. al pasar del inicio a la conversación), el selector lo sigue
+  let lastAnchor = '';
+  const follow = () => {
+    if (mpOpen !== root) return;
+    const a = btnModelTrigger.getBoundingClientRect();
+    const key = `${a.left},${a.top}`;
+    if (key !== lastAnchor) { lastAnchor = key; place(); }
+    requestAnimationFrame(follow);
+  };
+  requestAnimationFrame(follow);
   btnModelTrigger?.setAttribute('aria-expanded', 'true');
   draw();
   if (!mobileQuery.matches) search.focus();

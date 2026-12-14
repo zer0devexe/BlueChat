@@ -640,8 +640,7 @@ kbd {
   }
 }
 
-.login-desc code,
-.login-footer-hint code {
+.login-desc code {
   font-family: var(--font-mono);
   font-size: 0.85em;
   background: var(--code-bg);
@@ -706,12 +705,6 @@ kbd {
 
 .btn-login:active {
   transform: scale(0.99);
-}
-
-.login-footer-hint {
-  font-size: 0.78rem;
-  color: var(--subtle);
-  margin-top: 20px;
 }
 
 /* --------------------------------------------------------------------------
@@ -890,19 +883,6 @@ kbd {
   padding: 14px 8px 12px;
   scrollbar-gutter: stable;
   mask-image: linear-gradient(to bottom, transparent 0, #000 12px, #000 calc(100% - 16px), transparent 100%);
-}
-
-.sidebar-section-title {
-  font-size: 0.72rem;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--subtle);
-  padding: 14px 10px 6px;
-}
-
-.sessions-list > .sidebar-section-title:first-child {
-  padding-top: 4px;
 }
 
 .sessions-list {
@@ -2022,8 +2002,7 @@ kbd {
   color: var(--muted);
 }
 
-.composer-toolbar .model-selector-btn,
-.composer-toolbar .mode-trigger-btn {
+.composer-toolbar .model-selector-btn {
   border: 1px solid var(--border);
   border-radius: 999px;
   padding: 4px 11px;
@@ -2193,13 +2172,6 @@ kbd {
   margin-top: 1px;
 }
 
-.item-title-row {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-}
-
 .cost-chip {
   flex-shrink: 0;
   font-size: 0.7rem;
@@ -2210,13 +2182,6 @@ kbd {
   line-height: 1.55;
   color: var(--muted);
   background: var(--hover);
-}
-
-.item-price {
-  font-size: 0.74rem;
-  color: var(--subtle);
-  margin-top: 2px;
-  font-variant-numeric: tabular-nums;
 }
 
 /* Coste de cada respuesta */
@@ -2467,21 +2432,6 @@ kbd {
   flex-shrink: 0;
 }
 
-.plan-chip-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: currentColor;
-  flex-shrink: 0;
-}
-
-
-.plan-chip-reset { color: var(--muted); }
-
-@media (max-width: 520px) {
-  .plan-chip-reset { display: none; }
-}
-
 /* Aviso antes de enviar cuando queda poco margen */
 .plan-alert {
   display: flex;
@@ -2569,19 +2519,6 @@ kbd {
 
 .dropdown-item.selected .item-check {
   opacity: 1;
-}
-
-.btn-del-model {
-  display: inline-flex;
-  background: none;
-  border: none;
-  color: var(--subtle);
-  padding: 3px;
-  border-radius: 5px;
-}
-
-.btn-del-model:hover {
-  color: var(--danger);
 }
 
 .menu-row {
@@ -2764,21 +2701,6 @@ kbd {
   align-items: center;
   gap: 8px;
   min-width: 0;
-}
-
-.slash-item-icon {
-  width: 18px;
-  height: 18px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--muted);
-  flex-shrink: 0;
-}
-
-.slash-item-icon svg {
-  width: 15px;
-  height: 15px;
 }
 
 .slash-cmd-name {
@@ -3512,11 +3434,9 @@ kbd {
     width: min(310px, calc(100vw - 24px));
   }
 
-  .composer-toolbar .model-selector-btn,
-  .composer-toolbar .mode-trigger-btn {
+  .composer-toolbar .model-selector-btn {
     padding: 4px 8px;
   }
-
 
   .composer-toolbar .chevron-icon { display: none; }
 
@@ -4209,7 +4129,6 @@ kbd {
   color: var(--text);
 }
 
-
 /* --------------------------------------------------------------------------
    Aspecto 2.1: mismo lenguaje visual que el login (azul de marca, luz suave)
    -------------------------------------------------------------------------- */
@@ -4582,8 +4501,8 @@ kbd {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 10%, transparent), var(--shadow-sm);
 }
 
-/* Icono en una pastillita, igual en carpeta, estilo y modelo */
-.chip-lead-tile,
+/* Icono en una pastillita,
+igual en carpeta,
 .model-trigger-icon {
   display: grid;
   place-items: center;
@@ -4592,11 +4511,6 @@ kbd {
   height: 24px;
   border-radius: 7px;
   border: none;
-}
-
-.chip-lead-tile {
-  background: color-mix(in srgb, var(--accent) 11%, var(--surface));
-  color: var(--accent);
 }
 
 .composer-toolbar .chip-btn .chip-lead {
@@ -5522,21 +5436,6 @@ kbd {
   animation: bc-pop .18s cubic-bezier(.16, 1, .3, 1);
 }
 
-.library-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 22px 22px 0;
-}
-
-.library-title {
-  font-family: var(--font-display);
-  font-size: 1.35rem;
-  font-weight: 600;
-  letter-spacing: -0.025em;
-}
-
 .library-sub {
   margin-top: 2px;
   font-size: 0.86rem;
@@ -5626,50 +5525,6 @@ kbd {
   color: var(--bg);
 }
 
-.library-list {
-  flex: 1;
-  overflow-y: auto;
-  padding: 8px 12px 14px;
-}
-
-.library-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 9px 10px;
-  border-radius: 12px;
-  cursor: pointer;
-  transition: background-color .12s;
-}
-
-.library-row:hover,
-.library-row:focus-visible {
-  background: var(--hover);
-  outline: none;
-}
-
-.library-badge {
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  width: 40px;
-  height: 46px;
-  border-radius: 8px 13px 8px 8px;
-  background: color-mix(in srgb, var(--kc) 13%, var(--surface));
-  border: 1px solid color-mix(in srgb, var(--kc) 25%, var(--border));
-  color: var(--kc);
-  font-size: 0.62rem;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-}
-
-.library-info {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  flex: 1;
-}
-
 .library-name {
   overflow: hidden;
   white-space: nowrap;
@@ -5705,11 +5560,6 @@ kbd {
 .library-dl svg {
   width: 18px;
   height: 18px;
-}
-
-.library-row:hover .library-dl,
-.library-row:focus-within .library-dl {
-  opacity: 1;
 }
 
 .library-dl:hover {

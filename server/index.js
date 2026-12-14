@@ -1430,7 +1430,11 @@ function startTurn(user, params) {
           });
         } else if (event.type === 'tool_result') {
           const toolEntry = assistantMsg.tools.find(t => t.id === event.id);
-          if (toolEntry) toolEntry.status = event.isError ? 'error' : 'done';
+          if (toolEntry) {
+            toolEntry.status = event.isError ? 'error' : 'done';
+            // Guardar el detalle del error para enseñarlo también al recargar el historial
+            if (event.isError && event.content) toolEntry.error = String(event.content).slice(0, 600);
+          }
           // Cada edición terminada con éxito le avisa al revisor
           if (controller && toolEntry && !toolEntry.subagent && !event.isError && EDIT_TOOLS.has(toolEntry.tool)) {
             controller.noteEdit(toolEntry.input?.file_path || toolEntry.input?.notebook_path);

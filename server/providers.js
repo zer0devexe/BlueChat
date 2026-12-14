@@ -122,6 +122,7 @@ const GEMINI_TIER_DESC = {
   'flash-lite': 'El más ligero y rápido'
 };
 let geminiCatalog = null;
+let geminiCliCatalog = null;
 let geminiCatalogAt = 0;
 let geminiCatalogRefresh = null;
 
@@ -159,10 +160,15 @@ async function fetchGeminiApiCatalog() {
   });
   if (!res.ok) return [];
   const data = await res.json();
-  return (data.models || [])
+  return geminiEntries((data.models || [])
     .filter(m => (m.supportedGenerationMethods || []).includes('generateContent'))
-    .map(m => String(m.name || '').replace(/^models\//, ''))
-    .filter(id => /^gemini-\d/.test(id) && !/(image|tts|audio|live|embedding|computer-use|-\d{2,}$)/.test(id))
+    .map(m => String(m.name || '').replace(/^models\//, '')));
+}
+
+/** Ids de modelo de texto de Gemini -> entradas del catálogo (sin imagen, audio, embeddings, etc.) */
+function geminiEntries(ids) {
+  return [...new Set(ids)]
+    .filter(id => /^gemini-\d[\w.]*(-[a-z0-9.]+)*$/.test(id) && !/(image|tts|audio|live|embedding|computer-use|customtools|-\d{2,}$)/.test(id))
     .map(id => ({
       id,
       tier: id.includes('flash-lite') ? 'flash-lite' : id.includes('flash') ? 'flash' : 'pro',
@@ -170,20 +176,67 @@ async function fetchGeminiApiCatalog() {
     }));
 }
 
+/**
+ * Con la cuenta de Google de Gemini CLI (sin GEMINI_API_KEY): los modelos que Code Assist da a la cuenta,
+ * según su cuota (lo mismo que consulta el CLI para /stats). Así aparecen modelos nuevos antes de que el
+ * CLI instalado los conozca. Solo lee el token guardado por el CLI: si ha caducado no se renueva aquí
+ * (lo hace el propio CLI al usarlo) y se queda el catálogo del CLI.
+ */
+async function fetchGeminiCodeAssistCatalog() {
+  if (process.env.GEMINI_API_KEY) return [];
+  let creds;
+  try {
+    creds = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.gemini', 'oauth_creds.json'), 'utf-8'));
+  } catch {
+    return [];
+  }
+  const token = creds?.access_token;
+  if (!token || (creds.expiry_date && Date.now() > Number(creds.expiry_date) - 60 * 1000)) return [];
+  const base = `${process.env.CODE_ASSIST_ENDPOINT || 'https://cloudcode-pa.googleapis.com'}/${process.env.CODE_ASSIST_API_VERSION || 'v1internal'}`;
+  const post = async (method, body) => {
+    const res = await fetch(`${base}:${method}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(15000)
+    });
+    if (!res.ok) throw new Error(`Code Assist ${method}: HTTP ${res.status}`);
+    return res.json();
+  };
+  const envProject = process.env.GOOGLE_CLOUD_PROJECT || process.env.GOOGLE_CLOUD_PROJECT_ID || undefined;
+  const load = await post('loadCodeAssist', {
+    cloudaicompanionProject: envProject,
+    metadata: { ideType: 'IDE_UNSPECIFIED', platform: 'PLATFORM_UNSPECIFIED', pluginType: 'GEMINI', duetProject: envProject }
+  });
+  const project = load?.cloudaicompanionProject?.id || load?.cloudaicompanionProject || envProject;
+  if (typeof project !== 'string' || !project) return [];
+  const quota = await post('retrieveUserQuota', { project });
+  return geminiEntries((quota?.buckets || []).map(b => String(b?.modelId || '')));
+}
+
 function refreshGeminiCatalog() {
   if (geminiCatalogRefresh) return geminiCatalogRefresh;
   if (Date.now() - geminiCatalogAt < GEMINI_REFRESH_MS) return;
   geminiCatalogAt = Date.now();
   const fromCli = readGeminiCliCatalog();
-  if (fromCli.length) geminiCatalog = fromCli;
-  geminiCatalogRefresh = fetchGeminiApiCatalog()
-    .then(fromApi => {
-      if (!fromApi.length) return;
-      const known = new Set((geminiCatalog || []).map(m => m.id));
-      geminiCatalog = [...(geminiCatalog || []), ...fromApi.filter(m => !known.has(m.id))];
-    })
-    .catch(() => {
-      // se queda el catálogo del CLI
+  if (fromCli.length) geminiCliCatalog = fromCli;
+  if (!geminiCatalog && geminiCliCatalog) geminiCatalog = geminiCliCatalog;
+  const remote = (source, read) => read().catch(err => {
+    console.warn(`[modelos] No se pudo consultar ${source}: ${err.message}`);
+    return [];
+  });
+  geminiCatalogRefresh = Promise.all([
+    remote('la API de Gemini', fetchGeminiApiCatalog),
+    remote('Code Assist (cuenta de Gemini CLI)', fetchGeminiCodeAssistCatalog)
+  ])
+    .then(lists => {
+      // Lo del CLI primero y, después, lo que solo conocen la API o Code Assist (sin arrastrar consultas viejas)
+      const base = geminiCliCatalog || [];
+      const known = new Set(base.map(m => m.id));
+      // Nada más antiguo que lo que ofrece el CLI (Code Assist también lista modelos retirados del selector)
+      const oldest = Math.min(...base.map(m => geminiLabel(m.id).version));
+      const extra = lists.flat().filter(m => geminiLabel(m.id).version >= (base.length ? oldest : 0) && !known.has(m.id) && known.add(m.id));
+      if (base.length || extra.length) geminiCatalog = [...base, ...extra];
     })
     .finally(() => { geminiCatalogRefresh = null; });
   return geminiCatalogRefresh;

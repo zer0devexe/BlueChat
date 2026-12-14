@@ -4007,7 +4007,7 @@ function openModelPicker() {
   root.className = 'mp2-layer';
   root.innerHTML = `
     <div class="mp2" role="dialog" aria-modal="true" aria-label="Elegir modelo" tabindex="-1">
-      <div class="mp2-grip" aria-hidden="true"></div>
+      <div class="mp2-grip" aria-hidden="true" title="Arrastra hacia abajo para cerrar"></div>
       <nav class="mp2-rail" aria-label="Proveedores"></nav>
       <div class="mp2-main">
         <label class="mp2-search"><svg><use href="#i-search"/></svg><input type="text" role="combobox" aria-expanded="true" aria-controls="mp2-list" aria-autocomplete="list" aria-haspopup="listbox" aria-describedby="mp2-hint" placeholder="Buscar modelos…" aria-label="Buscar modelos" autocomplete="off"></label>
@@ -4178,6 +4178,56 @@ function openModelPicker() {
     if (e.shiftKey && (document.activeElement === first || document.activeElement === panel)) { e.preventDefault(); last.focus(); }
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
   });
+
+  // Móvil: con el teclado virtual abierto la hoja se queda dentro del área visible (arriba del teclado y
+  // sin pasar de su alto), así Razonamiento, Modo y Listo siguen al alcance. En iOS el teclado no
+  // redimensiona la página, por eso se calcula desde visualViewport.
+  const vv = window.visualViewport;
+  const fitSheet = () => {
+    if (!vv || !mobileQuery.matches) {
+      panel.style.removeProperty('--mp-kb');
+      panel.style.removeProperty('--mp-vvh');
+      panel.classList.remove('kb-open');
+      return;
+    }
+    const kb = Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop));
+    panel.style.setProperty('--mp-kb', `${kb}px`);
+    panel.style.setProperty('--mp-vvh', `${Math.round(vv.height)}px`);
+    panel.classList.toggle('kb-open', kb > 40);
+  };
+  vv?.addEventListener('resize', fitSheet);
+  vv?.addEventListener('scroll', fitSheet);
+  root._cleanup = () => {
+    vv?.removeEventListener('resize', fitSheet);
+    vv?.removeEventListener('scroll', fitSheet);
+  };
+  fitSheet();
+
+  // Arrastrar el asa hacia abajo cierra la hoja; si no llega al umbral, vuelve a su sitio
+  const grip = root.querySelector('.mp2-grip');
+  let drag = null;
+  grip.addEventListener('pointerdown', (e) => {
+    if (!mobileQuery.matches || e.button > 0) return;
+    drag = { id: e.pointerId, y0: e.clientY, dy: 0, t0: performance.now() };
+    grip.setPointerCapture(e.pointerId);
+    panel.style.transition = 'none';
+  });
+  grip.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    drag.dy = Math.max(0, e.clientY - drag.y0);
+    panel.style.transform = `translateY(${drag.dy}px)`;
+  });
+  const endDrag = (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const { dy, t0 } = drag;
+    drag = null;
+    const fast = dy > 30 && dy / Math.max(1, performance.now() - t0) > 0.5;
+    if (e.type === 'pointerup' && (dy > panel.offsetHeight * 0.3 || fast)) { closeModelPicker({ restoreFocus: true }); return; }
+    panel.style.transition = 'transform .18s ease';
+    panel.style.transform = '';
+  };
+  grip.addEventListener('pointerup', endDrag);
+  grip.addEventListener('pointercancel', endDrag);
 
   document.body.appendChild(root);
   mpOpen = root;

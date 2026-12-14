@@ -3931,11 +3931,11 @@ kbd {
   .mp2 {
     left: 0;
     right: 0;
-    bottom: 0;
+    bottom: var(--mp-kb, 0px);
     top: auto;
     width: 100%;
     height: min(78vh, 620px);
-    height: min(78dvh, 620px);
+    height: min(78dvh, 620px, calc(var(--mp-vvh, 100dvh) - 8px));
     border-radius: 18px 18px 0 0;
     border-bottom: none;
     grid-template-columns: minmax(0, 1fr);
@@ -3943,6 +3943,8 @@ kbd {
     grid-template-areas: "rail" "main" "effort" "foot";
     padding-bottom: var(--safe-bottom);
   }
+  /* Con teclado abierto no hay zona segura inferior ni hace falta reservar sitio al asa completa */
+  .mp2.kb-open { padding-bottom: 0; border-radius: 14px 14px 0 0; }
   .mp2-rail { flex-direction: row; justify-content: center; gap: 6px; padding: 10px 12px 6px; border-right: none; border-bottom: 1px solid var(--border); }
   .mp2-tab { width: 44px; height: 44px; }
   .mp2-tab.on::after { right: 10px; left: 10px; top: auto; bottom: -7px; width: auto; height: 2px; }
@@ -3950,7 +3952,8 @@ kbd {
   .mp2-fav { opacity: 1; color: var(--subtle); width: 34px; height: 34px; }
   .mp2-kbd { display: none; }
   .mp2 { grid-template-rows: auto auto minmax(0, 1fr) auto auto; grid-template-areas: "grip" "rail" "main" "effort" "foot"; }
-  .mp2-grip { display: block; grid-area: grip; justify-self: center; width: 36px; height: 4px; margin: 8px 0 0; border-radius: 999px; background: var(--border-strong); }
+  .mp2-grip { display: block; position: relative; grid-area: grip; height: 26px; touch-action: none; cursor: grab; }
+  .mp2-grip::before { content: ''; position: absolute; left: 50%; top: 10px; width: 36px; height: 4px; margin-left: -18px; border-radius: 999px; background: var(--border-strong); }
   .mp2-search input { font-size: 16px; }
   /* Razonamiento y Modo: dos filas etiquetadas */
   .mp2-effort { display: flex; flex-direction: column; gap: 6px; border-left: none; border-top: 1px solid var(--border); padding: 8px 10px; overflow: visible; }

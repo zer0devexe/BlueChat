@@ -4379,10 +4379,6 @@ function syncEmptyState() {
   const empty = emptyState.style.display !== 'none';
   mainApp.classList.toggle('main-app-empty', empty);
   mainApp.classList.toggle('is-chat', !empty);
-  if (empty) {
-    const ctx = document.getElementById('empty-context-name');
-    if (ctx) ctx.textContent = activeProjectName || (inputWsName?.textContent?.trim() !== 'Proyecto' && inputWsName?.textContent?.trim()) || 'Sin carpeta';
-  }
   promptInput.placeholder = empty ? (activeProjectName ? `Nuevo chat en ${activeProjectName}` : PROMPT_PLACEHOLDER) : 'Responde a Blue…';
   updateTopTitle();
 }
@@ -5335,7 +5331,7 @@ function setupShell() {
   // Proyecto, estilo y usuario
   bindDropdown('dropdown-project', 'input-ws-pill', renderProjectMenu);
   document.getElementById('btn-project-browse')?.addEventListener('click', openWorkspaceModal);
-  // Línea de contexto del inicio: sigue a la carpeta activa del cuadro de texto
+  // Actualiza el placeholder del inicio cuando cambia la carpeta del cuadro de texto
   if (inputWsName) new MutationObserver(syncEmptyState).observe(inputWsName, { childList: true, characterData: true, subtree: true });
   // Acciones rápidas del inicio
   document.getElementById('empty-actions')?.addEventListener('click', (e) => {

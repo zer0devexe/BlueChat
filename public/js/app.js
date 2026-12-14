@@ -1566,7 +1566,11 @@ function resumeLiveTask(live) {
   const msg = live.message || {};
   startStreamingAssistant();
   lastTaskSeq = live.seq || 0;
-  if (msg.time) currentTraceStart = msg.time;
+  if (msg.time) {
+    // El temporizador cuenta desde que empezó la tarea en el servidor, no desde que se reabrió la web
+    currentTraceStart = msg.time;
+    traceStartTimer(currentTrace, msg.time);
+  }
   for (const t of msg.tools || []) {
     if (t.subagent) continue;
     const step = traceAddStep(currentTrace, { ...t, status: t.status === 'error' ? 'running' : t.status });
@@ -1900,8 +1904,10 @@ function traceAnnounce(trace, text) {
 // Temporizador en vivo a la derecha del resumen mientras trabaja
 function traceStartTimer(trace, start) {
   const el = trace.querySelector('.wt-timer');
+  clearInterval(trace._timer);
   el.hidden = false;
-  const tick = () => { el.textContent = formatTraceSecs(Math.floor((Date.now() - start) / 1000)); };
+  trace._start = start;
+  const tick = () => { el.textContent = formatTraceSecs(Math.max(0, Math.floor((Date.now() - trace._start) / 1000))); };
   tick();
   trace._timer = setInterval(() => { if (!trace.isConnected) clearInterval(trace._timer); else tick(); }, 1000);
 }
@@ -2660,6 +2666,7 @@ async function sendPrompt(customPrompt, { skipPlanCheck = false, queued = null }
     })));
   } catch (err) {
     showToast('No se pudieron leer los archivos adjuntos');
+    finishToolCards('canceled');
     setRunning(false);
     return;
   }

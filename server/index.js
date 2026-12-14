@@ -678,8 +678,8 @@ app.get('/api/models', requireAuth, async (req, res) => {
   await waitForCodexCatalog();
   res.json({
     success: true,
-    // Usuarios aislados: solo los modelos de Claude (los únicos que corren dentro del sandbox)
-    models: catalog(getAvailableModels()).filter(m => !isRestricted(req.user) || providerOf(m.id) === 'claude'),
+    // Usuarios aislados: solo los modelos de Claude salvo que tengan allowAllModels
+    models: catalog(getAvailableModels()).filter(m => !isRestricted(req.user) || req.user?.allowAllModels || providerOf(m.id) === 'claude'),
     defaultModel: getDefaultModelId()
   });
 });
@@ -692,8 +692,8 @@ app.post('/api/providers/gemini-backend', requireAuth, requireAdmin, async (req,
     res.json({
       success: true,
       providers: getProvidersStatus(),
-      // Usuarios aislados: solo los modelos de Claude (los únicos que corren dentro del sandbox)
-    models: catalog(getAvailableModels()).filter(m => !isRestricted(req.user) || providerOf(m.id) === 'claude'),
+      // Usuarios aislados: solo los modelos de Claude salvo que tengan allowAllModels
+    models: catalog(getAvailableModels()).filter(m => !isRestricted(req.user) || req.user?.allowAllModels || providerOf(m.id) === 'claude'),
       defaultModel: getDefaultModelId()
     });
   } catch (err) {
@@ -1260,9 +1260,9 @@ function startTurn(user, params) {
   const modelId = model || getDefaultModelId();
   const provider = providerOf(modelId);
   const providerName = PROVIDERS[provider].name;
-  // Usuarios aislados: solo Claude, que ejecuta sus comandos dentro del sandbox
+  // Usuarios aislados: solo Claude salvo que el usuario tenga allowAllModels
   const sandboxDir = isRestricted(user) ? ensureSandboxDir(owner) : null;
-  if (sandboxDir && provider !== 'claude') {
+  if (sandboxDir && !user?.allowAllModels && provider !== 'claude') {
     const message = `Tu usuario trabaja en un espacio aislado y solo puede usar los modelos de Claude. Elige uno de Claude para continuar.`;
     sendToUser(owner, { type: 'task_error', sessionId: sessionId || null, message: { role: 'assistant', status: 'error', error: message }, error: { message } });
     return;
@@ -1384,7 +1384,7 @@ function startTurn(user, params) {
         // El revisor solo lee: Claude con una política que aprueba lecturas y deniega el resto; los demás, en solo lectura
         run: (opts) => {
           const reviewerClaude = reviewer.provider === 'claude';
-          if (sandboxDir && !reviewerClaude) {
+          if (sandboxDir && !user?.allowAllModels && !reviewerClaude) {
             opts.onError(new Error('La revisión con otros modelos no está disponible en un espacio aislado.'));
             return;
           }

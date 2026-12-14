@@ -1985,14 +1985,6 @@ kbd {
   height: 16px;
 }
 
-/* Controles bajo la caja */
-.composer-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 4px 0;
-}
 
 .toolbar-left,
 .toolbar-right {
@@ -2029,11 +2021,6 @@ kbd {
   color: var(--muted);
 }
 
-.composer-toolbar .model-selector-btn {
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  padding: 4px 11px;
-}
 
 .chip-btn .chevron-icon {
   width: 14px;
@@ -3437,11 +3424,6 @@ kbd {
     max-width: 90%;
   }
 
-  /* Sin hueco de sobra: con el punto de «trabajando» los chips no caben en 390 px */
-  .composer-toolbar {
-    padding-top: 6px;
-    gap: 2px;
-  }
 
   .model-selector-btn.working .model-name-text::before {
     margin-right: 4px;
@@ -3461,11 +3443,7 @@ kbd {
     width: min(310px, calc(100vw - 24px));
   }
 
-  .composer-toolbar .model-selector-btn {
-    padding: 4px 8px;
-  }
 
-  .composer-toolbar .chevron-icon { display: none; }
 
   .provider-usage-chips {
     flex-wrap: nowrap;
@@ -4306,29 +4284,7 @@ kbd {
   color: var(--text);
 }
 
-/* --------------------------------------------------------------------------
-   Aspecto 2.2: selector único (modelo + razonamiento + modo), cuadro de texto
-   con borde luminoso y detalles más cuidados
-   -------------------------------------------------------------------------- */
 
-/* Selector de modelo: icono del proveedor, nombre y, debajo, razonamiento · modo */
-.composer-toolbar .model-selector-btn {
-  gap: 9px;
-  max-width: 280px;
-  padding: 4px 10px 4px 4px;
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  background: var(--surface);
-  box-shadow: var(--shadow-sm);
-  transition: border-color .15s, box-shadow .15s, background-color .15s;
-}
-
-.composer-toolbar .model-selector-btn:hover,
-.composer-toolbar .model-selector-btn[aria-expanded="true"] {
-  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
-  background: var(--surface);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 10%, transparent), var(--shadow-sm);
-}
 
 .model-trigger-icon {
   display: grid;
@@ -4403,11 +4359,6 @@ kbd {
   margin-left: 2px;
 }
 
-/* Carpeta y estilo: pastillas discretas */
-.composer-toolbar .toolbar-left .chip-btn {
-  border-radius: 10px;
-  padding: 6px 10px;
-}
 
 /* Modo dentro del selector de modelo */
 .mp2-mode-head {
@@ -4509,40 +4460,13 @@ kbd {
   background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
 
-/* --------------------------------------------------------------------------
-   Aspecto 2.2.1: barra bajo el cuadro de texto en una sola línea, todo igual
-   -------------------------------------------------------------------------- */
-.composer-toolbar {
-  padding-top: 10px;
-}
 
 .toolbar-left,
 .toolbar-right {
   gap: 6px;
 }
 
-.composer-toolbar .chip-btn,
-.composer-toolbar .model-selector-btn {
-  height: 34px;
-  gap: 7px;
-  padding: 0 10px 0 5px;
-  border: 1px solid var(--border);
-  border-radius: 11px;
-  background: var(--surface);
-  color: var(--text);
-  font-size: 0.84rem;
-  font-weight: 500;
-  box-shadow: var(--shadow-sm);
-  transition: border-color .15s, box-shadow .15s;
-}
 
-.composer-toolbar .chip-btn:hover,
-.composer-toolbar .custom-dropdown.open > .chip-btn,
-.composer-toolbar .model-selector-btn[aria-expanded="true"] {
-  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
-  background: var(--surface);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 10%, transparent), var(--shadow-sm);
-}
 
 /* Icono en una pastillita,
 igual en carpeta,
@@ -4556,11 +4480,6 @@ igual en carpeta,
   border: none;
 }
 
-.composer-toolbar .chip-btn .chip-lead {
-  width: 14px;
-  height: 14px;
-  color: inherit;
-}
 
 .model-trigger-icon svg {
   width: 14px;
@@ -4601,11 +4520,6 @@ igual en carpeta,
   height: 12px;
 }
 
-.composer-toolbar .chevron-icon {
-  width: 13px;
-  height: 13px;
-  margin-left: -1px;
-}
 
 /* En pantallas estrechas el modelo se queda solo con nombre y modo */
 @media (max-width: 600px) {
@@ -5025,10 +4939,6 @@ igual en carpeta,
   height: 18px;
 }
 
-/* Proyecto, estilo y adjuntar van dentro de la tarjeta (banda inferior, a la izquierda) */
-.composer-toolbar {
-  display: none;
-}
 
 /* --------------------------------------------------------------------------
    Aspecto 2.4: barra lateral solo con chats y proyectos
@@ -5969,17 +5879,7 @@ igual en carpeta,
     font-size: 16px; /* sin zoom automático al escribir en iOS */
   }
 
-  .composer-toolbar {
-    margin: -20px 10px 0;
-    padding: 26px 6px 6px;
-  }
 
-  .composer-toolbar .chip-btn,
-  .composer-toolbar .toolbar-left .chip-btn {
-    height: 32px;
-    padding: 0 8px;
-    max-width: 150px;
-  }
 
   /* Cajón lateral: esquinas redondeadas, cabecera con logo y filas más compactas */
   .sidebar {
@@ -6130,7 +6030,6 @@ igual en carpeta,
   .plus-section.only-mobile { display: block !important; }
   .plus-folder-name.only-mobile { display: inline !important; }
 
-  .composer-toolbar { display: none !important; }
 
   .input-area {
     padding: 0 10px calc(12px + var(--safe-bottom));
@@ -6542,4 +6441,63 @@ img.server-dot-betachat { background: #0b1220; filter: hue-rotate(60deg) saturat
 .sr-only {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
   overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+
+/* --------------------------------------------------------------------------
+   Identidad: inicio tipo mesa de trabajo, composer asimétrico y foco en acento
+   -------------------------------------------------------------------------- */
+.main-app-empty .empty-state { text-align: left; }
+.empty-state .empty-greeting {
+  justify-content: flex-start;
+  font-family: var(--font-serif);
+  font-weight: 500;
+  letter-spacing: -0.015em;
+}
+.empty-context {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+.empty-context svg { width: 14px; height: 14px; flex-shrink: 0; }
+.empty-context span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
+.empty-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.empty-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 6px 14px 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 0.86rem;
+}
+.empty-action:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); color: var(--text); }
+.empty-action svg { width: 14px; height: 14px; color: var(--accent); }
+.app-layout.incognito .empty-context,
+.app-layout.incognito .empty-action[data-empty="incognito"] { display: none; }
+
+.composer .input-card { border-radius: 18px 18px 18px 6px; }
+.composer .btn-send-claude {
+  border-radius: 10px;
+  background: var(--accent);
+  box-shadow: none;
+}
+.composer .btn-send-claude:hover { background: var(--accent-strong); }
+
+:where(button, a, summary, input, select, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 768px) {
+  .composer .model-selector-btn,
+  .composer .chip-btn,
+  .empty-action,
+  .provider-usage-chips .chip-btn { min-height: 44px; }
+  .empty-actions { gap: 6px; }
 }

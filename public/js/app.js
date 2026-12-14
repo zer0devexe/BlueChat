@@ -54,6 +54,7 @@ function writePref(key, value) {
 
 let selectedEffort = readPref('bluechat_effort', 'auto');
 let selectedOutputStyle = readPref('bluechat_output_style', 'default');
+const PROMPT_PLACEHOLDER = 'Cuéntale a Blue qué hay que hacer…';
 let incognitoMode = false;
 let incognitoSessionId = null;
 let sessionFilter = '';
@@ -103,11 +104,8 @@ const btnModelTrigger = document.getElementById('btn-model-trigger');
 const currentModelName = document.getElementById('current-model-name');
 const currentModelTag = document.getElementById('current-model-tag');
 
-const dropdownMode = document.getElementById('dropdown-mode');
-const btnModeTrigger = document.getElementById('btn-mode-trigger');
 const currentModeIcon = document.getElementById('current-mode-icon');
 const currentModeLabel = document.getElementById('current-mode-label');
-const menuModeOptions = document.getElementById('menu-mode-options');
 
 // DOM Elements: Custom Model Modal
 const customModelModal = document.getElementById('custom-model-modal');
@@ -1603,7 +1601,7 @@ async function deleteSession(id) {
 function newChat() {
   closeLibrary();
   activeProjectName = null;
-  promptInput.placeholder = '¿En qué puedo ayudarte hoy?';
+  promptInput.placeholder = PROMPT_PLACEHOLDER;
   discardIncognitoSession();
   activeSessionId = null;
   renderMessageQueue();
@@ -3906,29 +3904,6 @@ function setupDropdowns() {
     });
   }
 
-  if (btnModeTrigger) {
-    btnModeTrigger.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const willOpen = !dropdownMode.classList.contains('open');
-      closeAllDropdowns();
-      if (willOpen) {
-        dropdownMode.classList.add('open');
-        btnModeTrigger.setAttribute('aria-expanded', 'true');
-        placeDropdownMenu(dropdownMode);
-      }
-    });
-  }
-
-  document.querySelectorAll('.mode-option').forEach(opt => {
-    opt.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const val = opt.getAttribute('data-value');
-      const label = opt.getAttribute('data-label');
-      setPermissionMode(val, null, label);
-      closeAllDropdowns();
-    });
-  });
-
   document.addEventListener('click', (e) => {
     closeAllDropdowns();
     if (!e.target.closest('#slash-popup') && !e.target.closest('#prompt-input')) {
@@ -4232,11 +4207,16 @@ function shortPathName(p) {
 }
 
 // --- Inicio vs. conversación ------------------------------------------------
+
 function syncEmptyState() {
   const empty = emptyState.style.display !== 'none';
   mainApp.classList.toggle('main-app-empty', empty);
   mainApp.classList.toggle('is-chat', !empty);
-  promptInput.placeholder = empty ? (activeProjectName ? `Nuevo chat en ${activeProjectName}` : '¿En qué puedo ayudarte hoy?') : 'Responde a Blue…';
+  if (empty) {
+    const ctx = document.getElementById('empty-context-name');
+    if (ctx) ctx.textContent = activeProjectName || (inputWsName?.textContent?.trim() !== 'Proyecto' && inputWsName?.textContent?.trim()) || 'Sin carpeta';
+  }
+  promptInput.placeholder = empty ? (activeProjectName ? `Nuevo chat en ${activeProjectName}` : PROMPT_PLACEHOLDER) : 'Responde a Blue…';
   updateTopTitle();
 }
 
@@ -5188,6 +5168,16 @@ function setupShell() {
   // Proyecto, estilo y usuario
   bindDropdown('dropdown-project', 'input-ws-pill', renderProjectMenu);
   document.getElementById('btn-project-browse')?.addEventListener('click', openWorkspaceModal);
+  // Línea de contexto del inicio: sigue a la carpeta activa del cuadro de texto
+  if (inputWsName) new MutationObserver(syncEmptyState).observe(inputWsName, { childList: true, characterData: true, subtree: true });
+  // Acciones rápidas del inicio
+  document.getElementById('empty-actions')?.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-empty]');
+    if (!b) return;
+    if (b.dataset.empty === 'continue') { if (incognitoMode) setIncognito(false); promptInput.focus(); }
+    else if (b.dataset.empty === 'incognito') { setIncognito(true); promptInput.focus(); }
+    else if (b.dataset.empty === 'folder') openWorkspaceModal();
+  });
 
   bindDropdown('dropdown-output', 'btn-output-trigger');
   document.querySelectorAll('.output-option').forEach(opt => {

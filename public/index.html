@@ -387,6 +387,12 @@
             <span class="greeting-mark greeting-mark-incognito"><svg><use href="#i-ghost"/></svg></span>
             <span id="greeting-text">¿En qué estamos pensando?</span>
           </h1>
+          <p class="empty-context" id="empty-context"><svg><use href="#i-folder"/></svg><span id="empty-context-name">Proyecto</span></p>
+          <div class="empty-actions" id="empty-actions">
+            <button type="button" class="empty-action" data-empty="continue"><svg><use href="#i-folder"/></svg><span>Continuar en el proyecto</span></button>
+            <button type="button" class="empty-action" data-empty="incognito"><svg><use href="#i-ghost"/></svg><span>Nuevo chat incógnito</span></button>
+            <button type="button" class="empty-action" data-empty="folder"><svg><use href="#i-refresh"/></svg><span>Cambiar carpeta</span></button>
+          </div>
           <p class="empty-subtext"></p>
           <p class="incognito-note">Esta conversación no aparecerá en Recientes y se borrará al salir del modo incógnito.</p>
         </div>
@@ -409,7 +415,7 @@
 
             <textarea
               id="prompt-input"
-              placeholder="¿En qué puedo ayudarte hoy?"
+              placeholder="Cuéntale a Blue qué hay que hacer…"
               rows="1"
               aria-label="Mensaje"
             ></textarea>
@@ -514,53 +520,7 @@
             </div>
           </div>
 
-          <!-- Controles bajo la caja de texto -->
-          <div class="composer-toolbar">
-            <div class="toolbar-right">
-
-              <!-- Modo de ejecución -->
-              <div class="custom-dropdown" id="dropdown-mode" hidden>
-
-                <div class="dropdown-menu mode-menu" id="menu-mode-options" role="listbox">
-                  <div class="dropdown-section-header">Modo de ejecución</div>
-
-                  <div class="dropdown-item mode-option" data-value="acceptEdits" data-label="Aceptar ediciones" role="option" aria-selected="false">
-                    <div class="item-content">
-                      <div class="item-title">Aceptar ediciones</div>
-                      <div class="item-desc">Edita archivos sin preguntar; pide permiso para comandos</div>
-                    </div>
-                    <svg class="item-check"><use href="#i-check"/></svg>
-                  </div>
-
-                  <div class="dropdown-item mode-option selected" data-value="auto" data-label="Autónomo" role="option" aria-selected="true">
-                    <div class="item-content">
-                      <div class="item-title">Autónomo</div>
-                      <div class="item-desc">Trabaja de principio a fin sin pedir confirmaciones</div>
-                    </div>
-                    <svg class="item-check"><use href="#i-check"/></svg>
-                  </div>
-
-                  <div class="dropdown-item mode-option" data-value="manual" data-label="Manual" role="option" aria-selected="false">
-                    <div class="item-content">
-                      <div class="item-title">Manual</div>
-                      <div class="item-desc">Te pide confirmación antes de cada acción</div>
-                    </div>
-                    <svg class="item-check"><use href="#i-check"/></svg>
-                  </div>
-
-                  <div class="dropdown-item mode-option" data-value="plan" data-label="Modo Plan" role="option" aria-selected="false">
-                    <div class="item-content">
-                      <div class="item-title">Modo Plan</div>
-                      <div class="item-desc">Analiza y propone un plan antes de tocar nada</div>
-                    </div>
-                    <svg class="item-check"><use href="#i-check"/></svg>
-                  </div>
-                </div>
-
-                <input type="hidden" id="permission-mode" value="auto">
-              </div>
-            </div>
-          </div>
+          <input type="hidden" id="permission-mode" value="auto">
 
           <div class="provider-usage-chips" id="provider-usage-chips" aria-label="Uso por IA" hidden>
             <button type="button" class="chip-btn plan-chip" id="plan-chip" title="Ver uso de Claude"><svg class="chip-icon"><use href="#i-claude"/></svg>Claude · uso</button>

@@ -4297,11 +4297,11 @@ kbd {
   display: grid;
   place-items: center;
   flex-shrink: 0;
-  width: 30px;
-  height: 30px;
-  border-radius: 10px;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
+  width: 24px;
+  height: 24px;
+  border-radius: 0;
+  background: transparent;
+  border: none;
 }
 
 .model-trigger-icon svg {
@@ -4309,9 +4309,9 @@ kbd {
   height: 16px;
 }
 
-.model-selector-btn[data-provider="claude"] .model-trigger-icon { background: color-mix(in srgb, #D97757 12%, var(--surface)); border-color: color-mix(in srgb, #D97757 25%, var(--border)); }
-.model-selector-btn[data-provider="codex"] .model-trigger-icon { background: color-mix(in srgb, var(--text) 6%, var(--surface)); color: var(--text); }
-.model-selector-btn[data-provider="gemini"] .model-trigger-icon { background: color-mix(in srgb, #4F8BFF 12%, var(--surface)); border-color: color-mix(in srgb, #4F8BFF 25%, var(--border)); color: #4F8BFF; }
+.model-selector-btn[data-provider="claude"] .model-trigger-icon { background: transparent; border: none; }
+.model-selector-btn[data-provider="codex"] .model-trigger-icon { background: transparent; border: none; color: var(--text); }
+.model-selector-btn[data-provider="gemini"] .model-trigger-icon { background: transparent; border: none; color: #4285F4; }
 
 .model-trigger-text {
   display: flex;
@@ -6379,19 +6379,21 @@ img.server-dot-betachat { background: #0b1220; filter: hue-rotate(60deg) saturat
 /* Chip de modelo con el icono del proveedor */
 .input-card .model-trigger-icon {
   display: grid;
-  width: 22px;
-  height: 22px;
-  border-radius: 7px;
+  width: 18px;
+  height: 18px;
+  border-radius: 0;
+  border: none;
+  background: transparent !important;
 }
 
 .input-card .model-trigger-icon svg {
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
 }
 
 .input-card .model-selector-btn {
-  gap: 7px;
-  padding-left: 5px;
+  gap: 6px;
+  padding-left: 8px;
 }
 
 /* Mensajes: el del usuario con azul tenue y esquina propia; la respuesta sin cabecera */

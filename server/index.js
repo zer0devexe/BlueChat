@@ -351,10 +351,9 @@ setToolsNotifier((data) => {
   broadcast(data);
 });
 
-<<<<<<< HEAD
 // Sesión de la cuenta de Claude del servidor: aviso a todos cuando no se puede renovar y cuando se arregla
 onClaudeAuthChange((notice) => broadcast({ type: 'claude_auth', notice }));
-=======
+
 // Cambios de sesión de Gemini: estado de proveedores a todos; detalles del flujo de acceso solo a admins
 function broadcastGeminiAuth() {
   const providers = getProvidersStatus();
@@ -368,7 +367,6 @@ function broadcastGeminiAuth() {
 }
 
 onGeminiAuthChange(() => broadcastGeminiAuth());
->>>>>>> c370c7e (Gemini OAuth: renovación automática, reintento único y rutas de cambio de cuenta)
 
 setPermissionNotifier((username, data) => {
   sendToUser(username, data);
@@ -640,13 +638,10 @@ app.delete('/api/tools/:id', requireAuth, requireAdmin, (req, res) => {
 
 app.post('/api/tools/status', requireAuth, requireAdmin, async (_req, res) => {
   invalidateProvidersStatus();
-<<<<<<< HEAD
-  await Promise.all([refreshAgyAuth({ force: true }), refreshAgyCatalog(), ensureCodexAuth({ manual: true })]);
-  res.json({ providers: getProvidersStatus(), models: catalog(getAvailableModels()), defaultModel: getDefaultModelId() });
-=======
   await Promise.all([
     refreshAgyAuth({ force: true }),
     refreshAgyCatalog(),
+    ensureCodexAuth({ manual: true }),
     refreshGeminiOAuthToken({ force: false, reason: 'manual_status' }).catch(() => null)
   ]);
   res.json({
@@ -655,7 +650,6 @@ app.post('/api/tools/status', requireAuth, requireAdmin, async (_req, res) => {
     models: catalog(getAvailableModels()),
     defaultModel: getDefaultModelId()
   });
->>>>>>> c370c7e (Gemini OAuth: renovación automática, reintento único y rutas de cambio de cuenta)
 });
 
 // Catálogo completo: modelos de Claude (con su tarifa) + los de ChatGPT y Gemini
@@ -1725,11 +1719,9 @@ setInterval(() => runModelsSync(null, 'periódica'), MODELS_SYNC_INTERVAL_MS).un
 
 server.listen(PORT, HOST, () => {
   runModelsSync(null, 'arranque');
-<<<<<<< HEAD
   // Renueva la sesión OAuth de Claude cuando caduca (sin esperar a que falle una tarea)
   startClaudeAuthKeeper();
   startCodexAuthChecks();
-=======
   startGeminiAuthMonitor();
 
   const ips = getLocalIps();
@@ -1739,7 +1731,10 @@ server.listen(PORT, HOST, () => {
   let authSummary = 'Consultando...';
   try {
     const auth = getClaudeAuthStatus();
-    if (auth && auth.loggedIn) {
+    const renewal = getClaudeAuthNotice();
+    if (renewal) {
+      authSummary = `⚠️ Sesión caducada sin renovar (Ejecuta: pnpm auth:login)`;
+    } else if (auth && auth.loggedIn) {
       const plan = auth.subscriptionType ? auth.subscriptionType.toUpperCase() : 'PRO';
       authSummary = `✅ Conectada (${auth.email || 'Cuenta activa'} - Plan ${plan})`;
     } else {
@@ -1807,4 +1802,3 @@ function openInBrowser(url) {
     console.warn('No se pudo abrir el navegador:', err.message);
   }
 }
->>>>>>> c370c7e (Gemini OAuth: renovación automática, reintento único y rutas de cambio de cuenta)

@@ -6549,3 +6549,127 @@ img.server-dot-betachat { background: #0b1220; filter: hue-rotate(60deg) saturat
 .claude-auth-banner .icon-btn svg {
   transform: rotate(45deg);
 }
+
+/* ==========================================================================
+   Gemini OAuth: aviso al administrador y cambio de cuenta
+   ========================================================================== */
+.gemini-auth-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  max-width: 820px;
+  width: calc(100% - 24px);
+  margin: 12px auto 0;
+  padding: 12px 16px;
+  border: 1px solid color-mix(in srgb, #e07a5f 45%, var(--border));
+  border-radius: 12px;
+  background: color-mix(in srgb, #e07a5f 10%, var(--surface));
+  color: var(--text);
+}
+.gemini-auth-banner[hidden] { display: none; }
+.gemini-auth-banner-body { flex: 1 1 260px; min-width: 0; }
+.gemini-auth-banner-title { display: block; font-size: 0.92rem; margin-bottom: 2px; }
+.gemini-auth-banner-text { margin: 0; font-size: 0.84rem; color: var(--text-2); line-height: 1.4; }
+.gemini-auth-banner-actions { display: flex; flex-wrap: wrap; gap: 8px; flex-shrink: 0; }
+
+.gemini-account-panel {
+  margin-top: 16px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.gemini-account-panel[hidden] { display: none; }
+.gemini-account-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.gemini-account-title { margin: 0; font-size: 0.95rem; }
+.gemini-account-email { margin: 2px 0 0; font-size: 0.86rem; color: var(--text-2); overflow-wrap: anywhere; }
+.gemini-account-meta { margin: 8px 0 0; font-size: 0.78rem; color: var(--muted); line-height: 1.4; }
+.gemini-account-badge {
+  flex-shrink: 0;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+.gemini-account-badge.is-ok {
+  border-color: color-mix(in srgb, #34a853 45%, var(--border));
+  background: color-mix(in srgb, #34a853 14%, transparent);
+  color: #34a853;
+}
+.gemini-account-badge.is-warn {
+  border-color: color-mix(in srgb, #fbbc04 45%, var(--border));
+  background: color-mix(in srgb, #fbbc04 14%, transparent);
+  color: #d99b00;
+}
+.gemini-account-badge.is-error {
+  border-color: color-mix(in srgb, #e07a5f 55%, var(--border));
+  background: color-mix(in srgb, #e07a5f 15%, transparent);
+  color: #e07a5f;
+}
+.gemini-account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.gemini-login-flow {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.gemini-login-flow[hidden] { display: none; }
+.gemini-login-steps {
+  margin: 0 0 10px;
+  padding-left: 18px;
+  font-size: 0.84rem;
+  color: var(--text-2);
+  display: grid;
+  gap: 4px;
+}
+.gemini-login-url-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.gemini-login-url-row a { text-decoration: none; }
+.gemini-login-url-input {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.76rem;
+  margin-bottom: 10px;
+}
+.gemini-login-code-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 6px;
+}
+.gemini-login-code-row input { flex: 1 1 220px; min-width: 0; }
+.gemini-account-status {
+  margin: 10px 0 0;
+  font-size: 0.82rem;
+  color: var(--muted);
+  min-height: 1.1em;
+}
+.gemini-account-status.is-error { color: #e07a5f; }
+.mp2-gemini-account {
+  margin-left: auto;
+  font-size: 0.74rem;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 190px;
+}
+.mp2-gemini-account.is-warn { color: #e07a5f; font-weight: 600; }

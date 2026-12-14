@@ -1,6 +1,7 @@
 import { renderMarkdown, escapeHtml } from './markdown.js?v=pdf-download-2';
 import { renderServerSwitch } from './servers.js?v=2';
 import { PROJECT_ICONS, PROJECT_COLORS, projectIconSvg } from './projectIcons.js?v=2';
+import { createGeminiAuthUI } from './geminiAuth.js?v=1';
 
 // ==========================================================================
 // BlueChat - Cliente web propio con Auth .env e Historial
@@ -727,6 +728,7 @@ async function loadInitialStatus() {
     if (data.providers) {
       providersStatus = data.providers;
       renderCodexAuthNotice();
+      geminiAuthUI.syncFromStatus();
     }
     if (data.appMode) {
       appMode = data.appMode;
@@ -3026,6 +3028,10 @@ function handleWsMessage(data) {
       updateCodexReconnect(data.reconnectRequired);
       if (!data.reconnectRequired) loadInitialStatus();
       break;
+
+    case 'gemini_auth_updated':
+      geminiAuthUI.handleWsUpdate(data);
+      break;
   }
 }
 
@@ -3286,6 +3292,12 @@ async function loadServerTools({ refresh = false } = {}) {
         const connected = providersStatus.gemini.loggedIn;
         item.append(connected === true ? ' · conectado' : connected === false ? ' · sin conectar' : ' · conexión sin verificar');
       }
+      if (tool.installed && tool.id === 'gemini') {
+        const g = providersStatus.gemini;
+        if (g?.needsReauth) item.append(' · sesión caducada');
+        else if (g?.account) item.append(` · ${g.account}`);
+        else if (g?.backend === 'gemini') item.append(g.loggedIn ? ' · conectado' : ' · sin conectar');
+      }
       if (tool.error) item.append(document.createElement('br'), tool.error);
       action.addEventListener('click', async () => {
         action.disabled = true;
@@ -3301,6 +3313,7 @@ async function loadServerTools({ refresh = false } = {}) {
       return item;
     }));
     status.textContent = '';
+    geminiAuthUI.load({ silent: !refresh });
   } catch {
     status.textContent = 'No se pudo obtener el estado de las herramientas.';
   } finally {
@@ -3321,6 +3334,23 @@ function renderCodexAuthNotice() {
   document.getElementById('codex-auth-notice').hidden = !show;
   document.getElementById('codex-auth-settings-notice').hidden = !show;
 }
+
+const geminiAuthUI = createGeminiAuthUI({
+  authFetch,
+  isAdmin: () => isAdminUser(),
+  getGeminiProviderStatus: () => providersStatus?.gemini || null,
+  applyProvidersStatus: (next) => {
+    if (!next) return;
+    providersStatus = next;
+    if (keyModal?.style.display === 'flex' && isAdminUser()) {
+      // Reflejar el nuevo estado de Gemini sin recargar todo el modal en bucle
+      const list = document.getElementById('server-tools-list');
+      if (list && !list.children.length) loadServerTools();
+    }
+  },
+  openKeyModal: () => openKeyModal(),
+  showToast
+});
 
 function openKeyModal() {
   if (!keyModal) return;
@@ -3572,6 +3602,7 @@ async function setGeminiBackend(backend) {
     const data = await res.json();
     if (!data.success) throw new Error(data.error || 'No se pudo cambiar');
     providersStatus = data.providers;
+    geminiAuthUI.syncFromStatus();
     applyModelsList(data.models, data.defaultModel);
     showToast(`Gemini ahora usa ${GEMINI_BACKEND_LABELS[backend] || backend}`);
   } catch (err) {
@@ -4072,10 +4103,20 @@ function openModelPicker() {
 
   const drawEngine = () => {
     const status = providersStatus?.gemini;
-    const show = tab === 'gemini' && !search.value.trim() && Array.isArray(status?.backends) && status.backends.length > 1;
+    const hasBackends = Array.isArray(status?.backends) && status.backends.length > 1;
+    const showAccount = status?.backend !== 'antigravity' && (status?.account || status?.needsReauth);
+    const show = tab === 'gemini' && !search.value.trim() && (hasBackends || showAccount);
     engine.hidden = !show;
     if (!show) return;
-    engine.innerHTML = `<span>Motor</span>${status.backends.map(b => `<button type="button" class="mp2-seg${status.backend === b ? ' on' : ''}" data-backend="${b}" aria-pressed="${status.backend === b}">${escapeHtml(GEMINI_BACKEND_LABELS[b] || b)}</button>`).join('')}`;
+    const parts = [];
+    if (hasBackends) {
+      parts.push(`<span>Motor</span>${status.backends.map(b => `<button type="button" class="mp2-seg${status.backend === b ? ' on' : ''}" data-backend="${b}" aria-pressed="${status.backend === b}">${escapeHtml(GEMINI_BACKEND_LABELS[b] || b)}</button>`).join('')}`);
+    }
+    if (showAccount) {
+      const label = status.needsReauth ? 'Sesión caducada' : status.account;
+      parts.push(`<span class="mp2-gemini-account${status.needsReauth ? ' is-warn' : ''}" title="${escapeHtml(status.notice || label)}">${escapeHtml(label)}</span>`);
+    }
+    engine.innerHTML = parts.join('');
   };
 
   const drawList = () => {
@@ -5427,6 +5468,7 @@ function applyCurrentUser(user) {
   const recovery = document.getElementById('security-recovery-hint');
   if (recovery && !admin) recovery.textContent = 'Si la olvidas, pídele al administrador que te ponga una nueva.';
   applyAllowedModes();
+  geminiAuthUI.syncFromStatus();
 }
 
 // --- Permisos de herramientas ---------------------------------------------------

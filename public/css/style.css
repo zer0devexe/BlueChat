@@ -3942,7 +3942,7 @@ kbd {
     padding-bottom: var(--safe-bottom);
   }
   .mp2-rail { flex-direction: row; justify-content: center; gap: 6px; padding: 10px 12px 6px; border-right: none; border-bottom: 1px solid var(--border); }
-  .mp2-tab { width: 42px; height: 38px; }
+  .mp2-tab { width: 44px; height: 44px; }
   .mp2-tab.on::after { right: 10px; left: 10px; top: auto; bottom: -7px; width: auto; height: 2px; }
   .mp2-row { min-height: 44px; font-size: 0.94rem; }
   .mp2-fav { opacity: 1; color: var(--subtle); width: 34px; height: 34px; }
@@ -3956,13 +3956,14 @@ kbd {
   .mp2-effort .mp2-eff-head { flex: 0 0 96px; padding: 0; margin: 0; border: none; font-size: 0.78rem; }
   .mp2-eff-model { display: none; }
   .mp2-opts { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; min-width: 0; }
-  .mp2-eff { width: auto; flex-shrink: 0; min-height: 36px; padding: 5px 12px; border: 1px solid var(--border); border-radius: 999px; gap: 6px; }
+  .mp2-eff { width: auto; flex-shrink: 0; min-height: 44px; padding: 5px 14px; border: 1px solid var(--border); border-radius: 999px; gap: 6px; }
   .mp2-eff.on { background: var(--active); border-color: var(--border-strong); }
   .mp2-eff .mp2-check { display: none; }
   .mp2-effort .mp2-empty { padding: 4px; text-align: left; }
   /* Pie fijo con Listo */
   .mp2-foot, .mp2-foot.no-admin { display: flex; align-items: center; justify-content: flex-start; padding: 8px 12px; }
-  .mp2-done { display: inline-flex; align-items: center; justify-content: center; margin-left: auto; min-height: 44px; min-width: 96px; padding: 0 18px; border: none; border-radius: 12px; background: var(--accent); color: #fff; font-weight: 600; font-size: 0.95rem; }
+  .mp2-link { min-height: 44px; padding: 4px 10px; }
+  .mp2-done { display: inline-flex; align-items: center; justify-content: center; margin-left: auto; min-height: 44px; min-width: 96px; padding: 0 18px; border: none; border-radius: 12px; background: var(--accent); color: var(--accent-contrast); font-weight: 600; font-size: 0.95rem; }
 }
 
 .raptor-mark {

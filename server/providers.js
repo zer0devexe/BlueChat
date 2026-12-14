@@ -6,6 +6,7 @@ import { executeTask, EFFORT_LEVELS } from './claudeRunner.js';
 import { executeCodexTask } from './codexRunner.js';
 import { codexReconnectRequired, ensureCodexAuth, getCodexBinary } from './codexAuth.js';
 import { executeGeminiTask, getGeminiBinary } from './geminiRunner.js';
+import { getGeminiAuthState, onGeminiAuthChange } from './geminiAuth.js';
 import { geminiPackageDir } from './toolsManager.js';
 import { executeAgyTask, getAgyBinary, hasAgy, probeAgyAuth } from './agyRunner.js';
 import { readCodexCatalog } from './codexCatalog.js';
@@ -297,6 +298,8 @@ export function invalidateProvidersStatus() {
   statusCache = null;
 }
 
+onGeminiAuthChange(() => invalidateProvidersStatus());
+
 export function getProvidersStatus() {
   refreshAgyAuth();
   const reconnectRequired = codexReconnectRequired();
@@ -313,12 +316,24 @@ export function getProvidersStatus() {
   } catch {
     codex = false;
   }
-  const gemini = useAgy()
-    ? agyAuth
-    : fs.existsSync(path.join(os.homedir(), '.gemini', 'oauth_creds.json'));
+  const geminiAuth = getGeminiAuthState();
+  const agyActive = useAgy();
+  const gemini = agyActive ? agyAuth : geminiAuth.loggedIn;
   statusCache = {
     codex: { loggedIn: codex },
-    gemini: { loggedIn: gemini, backend: getGeminiBackend(), backends: hasAgy() ? GEMINI_BACKENDS : ['gemini'] }
+    gemini: {
+      loggedIn: gemini,
+      account: geminiAuth.account,
+      expiresAt: geminiAuth.expiresAt,
+      expired: geminiAuth.expired,
+      hasRefreshToken: geminiAuth.hasRefreshToken,
+      refreshing: geminiAuth.refreshing,
+      needsReauth: agyActive ? false : geminiAuth.needsReauth,
+      notice: agyActive ? null : geminiAuth.notice,
+      lastRefreshAt: geminiAuth.lastRefreshAt,
+      backend: getGeminiBackend(),
+      backends: hasAgy() ? GEMINI_BACKENDS : ['gemini']
+    }
   };
   statusAt = Date.now();
   return withCodexNotice();

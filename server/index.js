@@ -84,6 +84,17 @@ import { refreshPricing, getPricingInfo } from './pricingManager.js';
 import { PROVIDERS, providerOf, getGeminiBackend, refreshAgyAuth, refreshAgyCatalog, getProviderModels, getProvidersStatus, invalidateProvidersStatus, executeWithProvider, setGeminiBackend, waitForCodexCatalog, onCodexCatalogUpdated } from './providers.js';
 import { codexReconnectRequired, ensureCodexAuth, onCodexReconnectChanged, startCodexAuthChecks } from './codexAuth.js';
 import {
+  getGeminiAuthState,
+  refreshGeminiOAuthToken,
+  logoutGeminiAccount,
+  startGeminiAccountSwitch,
+  completeGeminiAccountSwitch,
+  cancelGeminiAccountSwitch,
+  startGeminiAuthMonitor,
+  stopGeminiAuthMonitor,
+  onGeminiAuthChange
+} from './geminiAuth.js';
+import {
   summarizeResultCost,
   recordUsage,
   getUsage,
@@ -340,8 +351,24 @@ setToolsNotifier((data) => {
   broadcast(data);
 });
 
+<<<<<<< HEAD
 // Sesión de la cuenta de Claude del servidor: aviso a todos cuando no se puede renovar y cuando se arregla
 onClaudeAuthChange((notice) => broadcast({ type: 'claude_auth', notice }));
+=======
+// Cambios de sesión de Gemini: estado de proveedores a todos; detalles del flujo de acceso solo a admins
+function broadcastGeminiAuth() {
+  const providers = getProvidersStatus();
+  const adminPayload = JSON.stringify({ type: 'gemini_auth_updated', providers, auth: getGeminiAuthState() });
+  const userPayload = JSON.stringify({ type: 'gemini_auth_updated', providers });
+  for (const client of wss.clients) {
+    if (client.readyState !== WebSocket.OPEN || !client.isAuthenticated) continue;
+    const isAdmin = getUserFromToken(client.authToken)?.role === 'admin';
+    client.send(isAdmin ? adminPayload : userPayload);
+  }
+}
+
+onGeminiAuthChange(() => broadcastGeminiAuth());
+>>>>>>> c370c7e (Gemini OAuth: renovación automática, reintento único y rutas de cambio de cuenta)
 
 setPermissionNotifier((username, data) => {
   sendToUser(username, data);
@@ -613,8 +640,22 @@ app.delete('/api/tools/:id', requireAuth, requireAdmin, (req, res) => {
 
 app.post('/api/tools/status', requireAuth, requireAdmin, async (_req, res) => {
   invalidateProvidersStatus();
+<<<<<<< HEAD
   await Promise.all([refreshAgyAuth({ force: true }), refreshAgyCatalog(), ensureCodexAuth({ manual: true })]);
   res.json({ providers: getProvidersStatus(), models: catalog(getAvailableModels()), defaultModel: getDefaultModelId() });
+=======
+  await Promise.all([
+    refreshAgyAuth({ force: true }),
+    refreshAgyCatalog(),
+    refreshGeminiOAuthToken({ force: false, reason: 'manual_status' }).catch(() => null)
+  ]);
+  res.json({
+    providers: getProvidersStatus(),
+    geminiAuth: getGeminiAuthState(),
+    models: catalog(getAvailableModels()),
+    defaultModel: getDefaultModelId()
+  });
+>>>>>>> c370c7e (Gemini OAuth: renovación automática, reintento único y rutas de cambio de cuenta)
 });
 
 // Catálogo completo: modelos de Claude (con su tarifa) + los de ChatGPT y Gemini
@@ -656,6 +697,89 @@ app.post('/api/providers/gemini-backend', requireAuth, requireAdmin, async (req,
   } catch (err) {
     res.status(400).json({ success: false, error: err.message });
   }
+});
+
+// Gestión OAuth de Gemini CLI (solo admin): estado, renovación, cierre de sesión y «Cambiar cuenta de Gemini»
+app.get('/api/providers/gemini/auth', requireAuth, requireAdmin, (_req, res) => {
+  res.json({
+    success: true,
+    auth: getGeminiAuthState(),
+    providers: getProvidersStatus()
+  });
+});
+
+app.post('/api/providers/gemini/auth/refresh', requireAuth, requireAdmin, async (_req, res) => {
+  try {
+    const result = await refreshGeminiOAuthToken({ force: true, reason: 'manual' });
+    invalidateProvidersStatus();
+    res.json({
+      success: !!result?.ok,
+      refreshed: !!result?.refreshed,
+      reauthRequired: !!result?.reauthRequired,
+      message: result?.message || (result?.ok ? 'Sesión de Gemini renovada correctamente.' : 'No se pudo renovar la sesión de Gemini.'),
+      auth: getGeminiAuthState(),
+      providers: getProvidersStatus()
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message, auth: getGeminiAuthState(), providers: getProvidersStatus() });
+  }
+});
+
+app.post('/api/providers/gemini/auth/logout', requireAuth, requireAdmin, (_req, res) => {
+  try {
+    logoutGeminiAccount();
+    invalidateProvidersStatus();
+    res.json({
+      success: true,
+      auth: getGeminiAuthState(),
+      providers: getProvidersStatus()
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/providers/gemini/auth/switch', requireAuth, requireAdmin, (req, res) => {
+  try {
+    const clearCurrent = req.body?.clearCurrent !== false;
+    const flow = startGeminiAccountSwitch({ clearCurrent });
+    invalidateProvidersStatus();
+    res.json({
+      success: true,
+      authUrl: flow.authUrl,
+      expiresAt: flow.expiresAt,
+      auth: flow.auth,
+      providers: getProvidersStatus()
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message, auth: getGeminiAuthState(), providers: getProvidersStatus() });
+  }
+});
+
+app.post('/api/providers/gemini/auth/complete', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const code = typeof req.body?.code === 'string' ? req.body.code : '';
+    const result = await completeGeminiAccountSwitch(code);
+    invalidateProvidersStatus();
+    res.json({
+      success: true,
+      account: result.account,
+      hasRefreshToken: result.hasRefreshToken,
+      auth: result.auth,
+      providers: getProvidersStatus()
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message, auth: getGeminiAuthState(), providers: getProvidersStatus() });
+  }
+});
+
+app.post('/api/providers/gemini/auth/cancel', requireAuth, requireAdmin, (_req, res) => {
+  cancelGeminiAccountSwitch();
+  res.json({
+    success: true,
+    auth: getGeminiAuthState(),
+    providers: getProvidersStatus()
+  });
 });
 
 app.post('/api/models', requireAuth, requireAdmin, (req, res) => {
@@ -1601,6 +1725,86 @@ setInterval(() => runModelsSync(null, 'periódica'), MODELS_SYNC_INTERVAL_MS).un
 
 server.listen(PORT, HOST, () => {
   runModelsSync(null, 'arranque');
+<<<<<<< HEAD
   // Renueva la sesión OAuth de Claude cuando caduca (sin esperar a que falle una tarea)
   startClaudeAuthKeeper();
   startCodexAuthChecks();
+=======
+  startGeminiAuthMonitor();
+
+  const ips = getLocalIps();
+  const primaryIp = ips.length > 0 ? ips[0].address : 'localhost';
+  const currentMode = getAppMode();
+
+  let authSummary = 'Consultando...';
+  try {
+    const auth = getClaudeAuthStatus();
+    if (auth && auth.loggedIn) {
+      const plan = auth.subscriptionType ? auth.subscriptionType.toUpperCase() : 'PRO';
+      authSummary = `✅ Conectada (${auth.email || 'Cuenta activa'} - Plan ${plan})`;
+    } else {
+      authSummary = `⚠️ NO conectada (Ejecuta: pnpm auth:login o añade ANTHROPIC_API_KEY en .env)`;
+    }
+  } catch (e) {
+    authSummary = `⚠️ No detectada (${e.message})`;
+  }
+
+  console.log('====================================================');
+  console.log('       🌟 BLUECHAT - INTERFAZ CLAUDE.AI 🌟        ');
+  console.log('====================================================');
+  console.log(`💻 Acceso PC:           http://localhost:${PORT}`);
+  if (HOST === '0.0.0.0') {
+    console.log(`📱 Acceso móvil (Wi-Fi): http://${primaryIp}:${PORT}`);
+  } else {
+    console.log(`🔒 Solo escucha en:     ${HOST} (HOST en .env)`);
+  }
+  console.log('----------------------------------------------------');
+  console.log(`📡 Modo (.env):         MODE=${currentMode} (${currentMode === 'Hoster' ? 'Cuenta compartida del anfitrión' : 'Cada cliente usa su propia key'})`);
+  console.log(`🤖 Cuenta Claude:       ${authSummary}`);
+  console.log(`👤 Administrador:       ${getAdminUsername()}`);
+  console.log(`🔑 Contraseña:          ${isUsingDefaultPassword() ? '⚠️ Por defecto: se pedirá cambiarla al entrar' : `Guardada cifrada en ${path.join(DATA_DIR, 'auth.json')}`}`);
+  console.log('====================================================');
+
+  // Los accesos directos de los instaladores (Windows y macOS) abren la web al arrancar
+  if (process.env.BLUECHAT_OPEN_BROWSER === '1') openInBrowser(`http://localhost:${PORT}`);
+});
+
+// Al apagar o reiniciar (pm2 restart, Ctrl+C) se guarda lo que llevan las respuestas en curso;
+// si no, la respuesta se perdía entera porque solo se guarda al terminar la tarea.
+function saveLiveTasksOnShutdown(signal) {
+  stopGeminiAuthMonitor();
+  for (const [owner, live] of liveTasks) {
+    const msg = live.message;
+    msg.status = 'error';
+    msg.error = 'El servidor se reinició antes de que terminara la respuesta.';
+    msg.tools.forEach(t => { if (t.status === 'running') t.status = 'error'; });
+    live.controller?.cancel();
+    try {
+      cancelActiveTask(owner);
+    } catch {
+      // el proceso ya había terminado
+    }
+    try {
+      if (live.providerSessionId) setProviderSessionId(live.sessionId, live.provider, live.providerSessionId);
+      addMessageToSession(live.sessionId, msg);
+    } catch (err) {
+      console.error(`No se pudo guardar la respuesta en curso de ${owner}:`, err.message);
+    }
+  }
+  liveTasks.clear();
+  process.exit(signal === 'SIGINT' ? 130 : 143);
+}
+process.once('SIGINT', () => saveLiveTasksOnShutdown('SIGINT'));
+process.once('SIGTERM', () => saveLiveTasksOnShutdown('SIGTERM'));
+
+function openInBrowser(url) {
+  const [cmd, args] = process.platform === 'win32'
+    ? ['cmd', ['/c', 'start', '""', url]]
+    : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];
+  try {
+    spawn(cmd, args, { stdio: 'ignore', detached: true, windowsHide: true }).unref();
+  } catch (err) {
+    console.warn('No se pudo abrir el navegador:', err.message);
+  }
+}
+>>>>>>> c370c7e (Gemini OAuth: renovación automática, reintento único y rutas de cambio de cuenta)

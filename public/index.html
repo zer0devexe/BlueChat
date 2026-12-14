@@ -416,6 +416,10 @@
         <div class="composer">
           <div class="permission-dock" id="permission-dock" aria-live="polite" hidden></div>
           <div class="plan-alert" id="plan-alert" role="alert" hidden></div>
+          <div class="plan-alert" id="codex-auth-notice" role="alert" hidden>
+            <span class="plan-alert-text"><strong>Reconecta ChatGPT</strong></span>
+            <button type="button" class="btn-text" id="btn-codex-auth-settings">Abrir ajustes</button>
+          </div>
           <div class="input-card">
             <div class="slash-popup" id="slash-popup" role="listbox" aria-label="Comandos" style="display: none;">
               <div class="slash-popup-header">Comandos disponibles</div>
@@ -672,6 +676,7 @@
 
         <section id="server-tools" hidden aria-labelledby="server-tools-title">
           <h3 id="server-tools-title">Herramientas del servidor</h3>
+          <p id="codex-auth-settings-notice" role="status" hidden><strong>Reconecta ChatGPT.</strong> Ejecuta el comando de inicio de sesión de Codex en el servidor y pulsa «Comprobar conexiones».</p>
           <p>Inicia sesión por SSH con el usuario que ejecuta BlueChat.</p>
           <ul id="server-tools-list"></ul>
           <button type="button" class="btn-secondary-dark" id="btn-refresh-server-tools">Comprobar conexiones</button>

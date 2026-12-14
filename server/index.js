@@ -82,6 +82,7 @@ import {
 
 import { refreshPricing, getPricingInfo } from './pricingManager.js';
 import { PROVIDERS, providerOf, getGeminiBackend, refreshAgyAuth, refreshAgyCatalog, getProviderModels, getProvidersStatus, invalidateProvidersStatus, executeWithProvider, setGeminiBackend, waitForCodexCatalog, onCodexCatalogUpdated } from './providers.js';
+import { codexReconnectRequired, ensureCodexAuth, onCodexReconnectChanged, startCodexAuthChecks } from './codexAuth.js';
 import {
   summarizeResultCost,
   recordUsage,
@@ -612,7 +613,7 @@ app.delete('/api/tools/:id', requireAuth, requireAdmin, (req, res) => {
 
 app.post('/api/tools/status', requireAuth, requireAdmin, async (_req, res) => {
   invalidateProvidersStatus();
-  await Promise.all([refreshAgyAuth({ force: true }), refreshAgyCatalog()]);
+  await Promise.all([refreshAgyAuth({ force: true }), refreshAgyCatalog(), ensureCodexAuth({ manual: true })]);
   res.json({ providers: getProvidersStatus(), models: catalog(getAvailableModels()), defaultModel: getDefaultModelId() });
 });
 
@@ -623,6 +624,10 @@ function catalog(claudeModels) {
 
 onCodexCatalogUpdated(() => {
   broadcast({ type: 'models_updated', models: catalog(getAvailableModels()), defaultModel: getDefaultModelId() });
+});
+
+onCodexReconnectChanged(reconnectRequired => {
+  broadcast({ type: 'codex_auth_changed', reconnectRequired });
 });
 
 // Dynamic Models Management Endpoints
@@ -1525,6 +1530,7 @@ wss.on('connection', (ws) => {
             workspace: getCurrentWorkspace(authUser),
             isTaskActive: isTaskActive(authUser.username),
             user: userInfo(authUser),
+            codexReconnectRequired: codexReconnectRequired(),
             // Peticiones de permiso que siguen esperando (p. ej. tras perder la conexión en el móvil)
             pendingPermissions: listPendingFor(authUser.username),
             // Respuesta que sigue generándose aunque se cerrara la web
@@ -1597,81 +1603,4 @@ server.listen(PORT, HOST, () => {
   runModelsSync(null, 'arranque');
   // Renueva la sesión OAuth de Claude cuando caduca (sin esperar a que falle una tarea)
   startClaudeAuthKeeper();
-
-  const ips = getLocalIps();
-  const primaryIp = ips.length > 0 ? ips[0].address : 'localhost';
-  const currentMode = getAppMode();
-
-  let authSummary = 'Consultando...';
-  try {
-    const auth = getClaudeAuthStatus();
-    const renewal = getClaudeAuthNotice();
-    if (renewal) {
-      authSummary = `⚠️ Sesión caducada sin renovar (Ejecuta: pnpm auth:login)`;
-    } else if (auth && auth.loggedIn) {
-      const plan = auth.subscriptionType ? auth.subscriptionType.toUpperCase() : 'PRO';
-      authSummary = `✅ Conectada (${auth.email || 'Cuenta activa'} - Plan ${plan})`;
-    } else {
-      authSummary = `⚠️ NO conectada (Ejecuta: pnpm auth:login o añade ANTHROPIC_API_KEY en .env)`;
-    }
-  } catch (e) {
-    authSummary = `⚠️ No detectada (${e.message})`;
-  }
-
-  console.log('====================================================');
-  console.log('       🌟 BLUECHAT - INTERFAZ CLAUDE.AI 🌟        ');
-  console.log('====================================================');
-  console.log(`💻 Acceso PC:           http://localhost:${PORT}`);
-  if (HOST === '0.0.0.0') {
-    console.log(`📱 Acceso móvil (Wi-Fi): http://${primaryIp}:${PORT}`);
-  } else {
-    console.log(`🔒 Solo escucha en:     ${HOST} (HOST en .env)`);
-  }
-  console.log('----------------------------------------------------');
-  console.log(`📡 Modo (.env):         MODE=${currentMode} (${currentMode === 'Hoster' ? 'Cuenta compartida del anfitrión' : 'Cada cliente usa su propia key'})`);
-  console.log(`🤖 Cuenta Claude:       ${authSummary}`);
-  console.log(`👤 Administrador:       ${getAdminUsername()}`);
-  console.log(`🔑 Contraseña:          ${isUsingDefaultPassword() ? '⚠️ Por defecto: se pedirá cambiarla al entrar' : `Guardada cifrada en ${path.join(DATA_DIR, 'auth.json')}`}`);
-  console.log('====================================================');
-
-  // Los accesos directos de los instaladores (Windows y macOS) abren la web al arrancar
-  if (process.env.BLUECHAT_OPEN_BROWSER === '1') openInBrowser(`http://localhost:${PORT}`);
-});
-
-// Al apagar o reiniciar (pm2 restart, Ctrl+C) se guarda lo que llevan las respuestas en curso;
-// si no, la respuesta se perdía entera porque solo se guarda al terminar la tarea.
-function saveLiveTasksOnShutdown(signal) {
-  for (const [owner, live] of liveTasks) {
-    const msg = live.message;
-    msg.status = 'error';
-    msg.error = 'El servidor se reinició antes de que terminara la respuesta.';
-    msg.tools.forEach(t => { if (t.status === 'running') t.status = 'error'; });
-    live.controller?.cancel();
-    try {
-      cancelActiveTask(owner);
-    } catch {
-      // el proceso ya había terminado
-    }
-    try {
-      if (live.providerSessionId) setProviderSessionId(live.sessionId, live.provider, live.providerSessionId);
-      addMessageToSession(live.sessionId, msg);
-    } catch (err) {
-      console.error(`No se pudo guardar la respuesta en curso de ${owner}:`, err.message);
-    }
-  }
-  liveTasks.clear();
-  process.exit(signal === 'SIGINT' ? 130 : 143);
-}
-process.once('SIGINT', () => saveLiveTasksOnShutdown('SIGINT'));
-process.once('SIGTERM', () => saveLiveTasksOnShutdown('SIGTERM'));
-
-function openInBrowser(url) {
-  const [cmd, args] = process.platform === 'win32'
-    ? ['cmd', ['/c', 'start', '""', url]]
-    : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];
-  try {
-    spawn(cmd, args, { stdio: 'ignore', detached: true, windowsHide: true }).unref();
-  } catch (err) {
-    console.warn('No se pudo abrir el navegador:', err.message);
-  }
-}
+  startCodexAuthChecks();

@@ -3,7 +3,8 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { executeTask, EFFORT_LEVELS } from './claudeRunner.js';
-import { executeCodexTask, getCodexBinary } from './codexRunner.js';
+import { executeCodexTask } from './codexRunner.js';
+import { codexReconnectRequired, ensureCodexAuth, getCodexBinary } from './codexAuth.js';
 import { executeGeminiTask, getGeminiBinary } from './geminiRunner.js';
 import { geminiPackageDir } from './toolsManager.js';
 import { executeAgyTask, getAgyBinary, hasAgy, probeAgyAuth } from './agyRunner.js';
@@ -72,7 +73,11 @@ export function onCodexCatalogUpdated(listener) {
 function refreshCodexCatalog() {
   if (codexRefresh) return codexRefresh;
   if (Date.now() - codexCatalogAt < (codexCatalog ? CODEX_REFRESH_MS : 30000)) return Promise.resolve();
-  codexRefresh = readCodexCatalog(getCodexBinary()).then(list => {
+  codexRefresh = Promise.resolve(ensureCodexAuth()).then(auth => {
+    if (auth === 'reconnect') return null;
+    return readCodexCatalog(getCodexBinary());
+  }).then(list => {
+    if (!list) return;
     const changed = JSON.stringify(list) !== JSON.stringify(codexCatalog);
     codexCatalog = list;
     codexCatalogAt = Date.now();
@@ -294,7 +299,12 @@ export function invalidateProvidersStatus() {
 
 export function getProvidersStatus() {
   refreshAgyAuth();
-  if (statusCache && Date.now() - statusAt < STATUS_TTL_MS) return statusCache;
+  const reconnectRequired = codexReconnectRequired();
+  const withCodexNotice = () => ({
+    ...statusCache,
+    codex: { loggedIn: statusCache.codex.loggedIn && !reconnectRequired, reconnectRequired }
+  });
+  if (statusCache && Date.now() - statusAt < STATUS_TTL_MS) return withCodexNotice();
   let codex = false;
   try {
     // Codex escribe el estado en stderr y sale con código 1 si no hay sesión
@@ -311,7 +321,7 @@ export function getProvidersStatus() {
     gemini: { loggedIn: gemini, backend: getGeminiBackend(), backends: hasAgy() ? GEMINI_BACKENDS : ['gemini'] }
   };
   statusAt = Date.now();
-  return statusCache;
+  return withCodexNotice();
 }
 
 // --------------------------------------------------------------------------

@@ -724,7 +724,10 @@ async function loadInitialStatus() {
     if (data.auth) {
       serverAuthInfo = data.auth;
     }
-    if (data.providers) providersStatus = data.providers;
+    if (data.providers) {
+      providersStatus = data.providers;
+      renderCodexAuthNotice();
+    }
     if (data.appMode) {
       appMode = data.appMode;
       updateModeUI();
@@ -2823,6 +2826,7 @@ function handleWsMessage(data) {
   switch (data.type) {
     case 'auth_success':
       if (data.user) applyCurrentUser(data.user);
+      if (typeof data.codexReconnectRequired === 'boolean') updateCodexReconnect(data.codexReconnectRequired);
       if (data.workspace) updateWorkspaceUI(data.workspace);
       // La tarea siguió en el servidor mientras no había conexión: recuperar lo generado
       if (data.liveTask) {
@@ -3016,6 +3020,11 @@ function handleWsMessage(data) {
 
     case 'models_updated':
       applyModelsList(data.models, data.defaultModel);
+      break;
+
+    case 'codex_auth_changed':
+      updateCodexReconnect(data.reconnectRequired);
+      if (!data.reconnectRequired) loadInitialStatus();
       break;
   }
 }
@@ -3251,6 +3260,7 @@ async function loadServerTools({ refresh = false } = {}) {
       if (!response.ok) throw new Error();
       const data = await response.json();
       providersStatus = data.providers;
+      renderCodexAuthNotice();
       applyModelsList(data.models, data.defaultModel);
     }
 
@@ -3299,6 +3309,18 @@ async function loadServerTools({ refresh = false } = {}) {
 }
 
 document.getElementById('btn-refresh-server-tools').addEventListener('click', () => loadServerTools({ refresh: true }));
+document.getElementById('btn-codex-auth-settings').addEventListener('click', openKeyModal);
+
+function updateCodexReconnect(reconnectRequired) {
+  providersStatus.codex = { ...providersStatus.codex, reconnectRequired };
+  renderCodexAuthNotice();
+}
+
+function renderCodexAuthNotice() {
+  const show = currentUser?.role === 'admin' && providersStatus.codex?.reconnectRequired;
+  document.getElementById('codex-auth-notice').hidden = !show;
+  document.getElementById('codex-auth-settings-notice').hidden = !show;
+}
 
 function openKeyModal() {
   if (!keyModal) return;
@@ -3950,6 +3972,7 @@ function mpProviderOf(m) {
 }
 function mpConnected(provider) {
   if (provider === 'claude' || provider === 'other') return true;
+  if (provider === 'codex' && providersStatus.codex?.reconnectRequired) return false;
   return !!providersStatus?.[provider]?.loggedIn;
 }
 function mpFavorites() {
@@ -5386,6 +5409,7 @@ function isAdminUser() {
 
 function applyCurrentUser(user) {
   currentUser = user;
+  renderCodexAuthNotice();
   updateGreeting();
   if (user.username && user.username !== currentUsername) {
     setCurrentUsername(user.username);

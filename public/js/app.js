@@ -19,7 +19,8 @@ let isRunning = false;
 
 let currentAssistantElement = null;
 let currentTextElement = null;
-let currentThinkingElement = null;
+let currentTrace = null;
+let currentTraceStart = 0;
 let currentAccumulatedText = '';
 let currentAccumulatedThinking = '';
 // Texto del bloque visible actual (se reinicia tras cada herramienta para intercalar texto y acciones)
@@ -1567,21 +1568,20 @@ function resumeLiveTask(live) {
   const msg = live.message || {};
   startStreamingAssistant();
   lastTaskSeq = live.seq || 0;
-  const bubble = currentAssistantElement.querySelector('.msg-bubble');
+  if (msg.time) currentTraceStart = msg.time;
   for (const t of msg.tools || []) {
     if (t.subagent) continue;
-    const card = buildToolCard(t);
-    bubble.insertBefore(card, currentTextElement);
-    if (t.status === 'running' && t.id) currentToolCards.set(t.id, card);
+    const step = traceAddStep(currentTrace, t);
+    if (t.status === 'running' && t.id) currentToolCards.set(t.id, step);
   }
   if (msg.thinking) {
     currentAccumulatedThinking = msg.thinking;
-    currentThinkingElement.style.display = 'block';
-    currentThinkingElement.querySelector('.thinking-content').textContent = msg.thinking;
+    traceSetThinking(currentTrace, msg.thinking);
   }
   currentAccumulatedText = msg.text || '';
   currentSegmentText = currentAccumulatedText;
   if (currentSegmentText.trim()) {
+    currentTextElement.style.display = '';
     currentTextElement.innerHTML = renderMarkdown(currentSegmentText);
   }
   setRunning(true);
@@ -1833,17 +1833,105 @@ function friendlyStep(tool, input) {
   }
 }
 
-function buildToolCard(t) {
-  // Solo una línea con lo que está haciendo; sin comandos ni nada que desplegar
-  const card = document.createElement('div');
-  card.className = `claude-tool claude-step is-${t.status || 'running'}`;
-  card.innerHTML = `<span class="tool-status"></span><span class="step-text">${escapeHtml(friendlyStep(t.tool, t.input))}</span>`;
-  return card;
+// --- Rastro de trabajo: una sola línea por respuesta, desplegable con todos los pasos ---
+function stepDetailText(tool, input) {
+  const i = input || {};
+  if (tool === 'Bash' && i.command) return String(i.command).replace(/\s+/g, ' ').trim();
+  return describeTool(tool, i).target || '';
 }
 
-function setToolCardStatus(card, status) {
-  card.classList.remove('is-running', 'is-done', 'is-error');
-  card.classList.add(`is-${status}`);
+function formatTraceSecs(secs) {
+  if (secs < 60) return `${secs}s`;
+  const m = Math.floor(secs / 60);
+  const r = secs % 60;
+  return r ? `${m} min ${r}s` : `${m} min`;
+}
+
+function buildWorkTrace() {
+  const el = document.createElement('details');
+  el.className = 'work-trace';
+  el.innerHTML = `
+    <summary class="wt-summary">
+      <span class="wt-ind" aria-hidden="true"></span>
+      <span class="wt-label">Pensando…</span>
+      <span class="wt-count"></span>
+      <svg class="wt-chevron" aria-hidden="true"><use href="#i-chevron-down"/></svg>
+    </summary>
+    <div class="wt-body">
+      <div class="wt-thinking" hidden>
+        <div class="wt-thinking-title">Razonamiento</div>
+        <div class="thinking-content"></div>
+      </div>
+      <ol class="wt-steps"></ol>
+    </div>`;
+  return el;
+}
+
+function pluralSteps(n) {
+  return `${n} ${n === 1 ? 'paso' : 'pasos'}`;
+}
+
+function traceAddStep(trace, t) {
+  const li = document.createElement('li');
+  const label = friendlyStep(t.tool, t.input);
+  const detail = stepDetailText(t.tool, t.input);
+  li.className = `wt-step is-${t.status || 'running'}`;
+  li.dataset.label = label;
+  li.innerHTML = `<span class="wt-dot" aria-hidden="true"></span><div class="wt-step-main"><span class="wt-step-text">${escapeHtml(label)}</span>${detail ? `<code class="wt-cmd" title="${escapeHtml(detail)}">${escapeHtml(detail)}</code>` : ''}</div>`;
+  trace.querySelector('.wt-steps').appendChild(li);
+  traceRefresh(trace);
+  return li;
+}
+
+function setStepStatus(li, status, errorText = '') {
+  li.classList.remove('is-running', 'is-done', 'is-error', 'is-waiting');
+  li.classList.add(`is-${status}`);
+  if (status === 'error' && errorText && !li.querySelector('.wt-err')) {
+    li.querySelector('.wt-step-main').insertAdjacentHTML('beforeend',
+      `<details class="wt-err"><summary>Ver detalle</summary><pre>${escapeHtml(String(errorText).slice(0, 600))}</pre></details>`);
+  }
+}
+
+function traceRefresh(trace) {
+  if (!trace || trace.classList.contains('is-finished')) return;
+  const steps = trace.querySelectorAll('.wt-step');
+  const last = steps[steps.length - 1];
+  trace.querySelector('.wt-label').textContent = last ? last.dataset.label : 'Pensando…';
+  trace.querySelector('.wt-count').textContent = steps.length ? `· ${pluralSteps(steps.length)}` : '';
+  trace.classList.toggle('has-waiting', !!trace.querySelector('.wt-step.is-waiting'));
+}
+
+function traceSetThinking(trace, text) {
+  if (!trace) return;
+  const box = trace.querySelector('.wt-thinking');
+  box.hidden = !text;
+  box.querySelector('.thinking-content').textContent = text || '';
+}
+
+// Cerrar el rastro: se pliega y resume "Hecho · N pasos · Xs". Sin pasos ni razonamiento, desaparece.
+function traceFinish(trace, status = 'done', durationMs = 0) {
+  if (!trace) return;
+  trace.querySelectorAll('.wt-step.is-running, .wt-step.is-waiting').forEach(li => setStepStatus(li, 'done'));
+  const n = trace.querySelectorAll('.wt-step').length;
+  const hasThinking = !trace.querySelector('.wt-thinking').hidden;
+  if (!n && !hasThinking) { trace.remove(); return; }
+  trace.classList.remove('is-running', 'has-waiting');
+  trace.classList.add('is-finished', `is-${status}`);
+  trace.open = false;
+  const secs = durationMs > 0 ? Math.max(1, Math.round(durationMs / 1000)) : 0;
+  const head = { done: 'Hecho', error: 'Error', canceled: 'Detenido' }[status] || 'Hecho';
+  const parts = [n ? pluralSteps(n) : 'Razonamiento', secs ? formatTraceSecs(secs) : ''].filter(Boolean);
+  trace.querySelector('.wt-label').textContent = head;
+  trace.querySelector('.wt-count').textContent = `· ${parts.join(' · ')}`;
+}
+
+function assistantRowHtml(bodyHtml = '') {
+  return `
+    <div class="assistant-head">
+      <div class="claude-avatar-mini brand-logo"><span class="raptor-mark dino-mini" aria-hidden="true"></span></div>
+      <span class="assistant-name">Blue</span>
+    </div>
+    <div class="msg-bubble">${bodyHtml}</div>`;
 }
 
 function startStreamingAssistant() {
@@ -1855,25 +1943,15 @@ function startStreamingAssistant() {
 
   const row = document.createElement('div');
   row.className = 'msg-row assistant';
-
-  row.innerHTML = `
-    <div class="assistant-head">
-      <div class="claude-avatar-mini brand-logo"><span class="raptor-mark dino-mini" aria-hidden="true"></span></div>
-      <span class="assistant-name">Blue</span>
-    </div>
-    <div class="msg-bubble">
-      <details class="claude-thinking" style="display: none;">
-        <summary>Pensando...</summary>
-        <div class="thinking-content" style="margin-top:6px;"></div>
-      </details>
-      <div class="text-body"><em>Pensando...</em></div>
-    </div>
-  `;
+  row.innerHTML = assistantRowHtml('<div class="text-body" style="display:none"></div>');
+  currentTrace = buildWorkTrace();
+  currentTrace.classList.add('is-running');
+  currentTraceStart = Date.now();
+  row.querySelector('.msg-bubble').prepend(currentTrace);
 
   messagesContainer.appendChild(row);
 
   currentAssistantElement = row;
-  currentThinkingElement = row.querySelector('.claude-thinking');
   currentTextElement = row.querySelector('.text-body');
 
   scrollToBottom();
@@ -1882,38 +1960,16 @@ function startStreamingAssistant() {
 function appendAssistantMsgStatic(msg) {
   const row = document.createElement('div');
   row.className = 'msg-row assistant';
+  row.innerHTML = assistantRowHtml(`<div class="text-body">${renderMarkdown(msg.text || '')}</div>`);
 
-  let thinkingHtml = '';
-  if (msg.thinking) {
-    thinkingHtml = `
-      <details class="claude-thinking">
-        <summary>Razonamiento</summary>
-        <div class="thinking-content" style="margin-top:6px;">${escapeHtml(msg.thinking)}</div>
-      </details>
-    `;
-  }
-
-  const renderedContent = renderMarkdown(msg.text || '');
-
-  row.innerHTML = `
-    <div class="assistant-head">
-      <div class="claude-avatar-mini brand-logo"><span class="raptor-mark dino-mini" aria-hidden="true"></span></div>
-      <span class="assistant-name">Blue</span>
-    </div>
-    <div class="msg-bubble">
-      ${thinkingHtml}
-      <div class="text-body">${renderedContent}</div>
-    </div>
-  `;
-
-  if (Array.isArray(msg.tools) && msg.tools.length) {
-    const bubble = row.querySelector('.msg-bubble');
-    const textBody = row.querySelector('.text-body');
-    for (const t of msg.tools) {
-      if (t.subagent) continue;
-      // Una herramienta que quedó en 'running' en el historial ya no se está ejecutando
-      bubble.insertBefore(buildToolCard({ ...t, status: t.status === 'error' ? 'error' : 'done' }), textBody);
-    }
+  const tools = Array.isArray(msg.tools) ? msg.tools.filter(t => !t.subagent) : [];
+  if (tools.length || msg.thinking) {
+    const trace = buildWorkTrace();
+    // Una herramienta que quedó en 'running' en el historial ya no se está ejecutando
+    tools.forEach(t => traceAddStep(trace, { ...t, status: t.status === 'error' ? 'error' : 'done' }));
+    if (msg.thinking) traceSetThinking(trace, msg.thinking);
+    row.querySelector('.msg-bubble').prepend(trace);
+    traceFinish(trace, msg.status === 'error' ? 'error' : 'done', msg.duration || 0);
   }
 
   appendFileCards(row, msg.files);
@@ -2050,15 +2106,7 @@ function renderAssistantCard(htmlContent) {
   emptyState.style.display = 'none';
   const row = document.createElement('div');
   row.className = 'msg-row assistant';
-  row.innerHTML = `
-    <div class="assistant-head">
-      <div class="claude-avatar-mini brand-logo"><span class="raptor-mark dino-mini" aria-hidden="true"></span></div>
-      <span class="assistant-name">Blue</span>
-    </div>
-    <div class="msg-bubble">
-      <div class="text-body">${htmlContent}</div>
-    </div>
-  `;
+  row.innerHTML = assistantRowHtml(`<div class="text-body">${htmlContent}</div>`);
   messagesContainer.appendChild(row);
   scrollToBottom();
   return row;
@@ -2685,10 +2733,9 @@ function renderMessageQueue() {
 
 // Marcar como terminadas las herramientas que no recibieron resultado (fin de tarea, error o cancelación)
 function finishToolCards(status = 'done') {
-  for (const card of currentToolCards.values()) {
-    if (card.classList.contains('is-running')) setToolCardStatus(card, status);
-  }
   currentToolCards.clear();
+  traceFinish(currentTrace, status, currentTraceStart ? Date.now() - currentTraceStart : 0);
+  currentTrace = null;
 }
 
 const TASK_STREAM_EVENTS = new Set(['stream_delta', 'stream_raw', 'stream_thinking', 'tool_use', 'tool_result']);
@@ -2791,47 +2838,27 @@ function handleWsMessage(data) {
       break;
 
     case 'stream_thinking':
-      if (currentThinkingElement) {
+      if (currentTrace) {
         currentAccumulatedThinking += data.thinking;
-        currentThinkingElement.style.display = 'block';
-        currentThinkingElement.querySelector('.thinking-content').textContent = currentAccumulatedThinking;
-        scrollToBottom();
+        traceSetThinking(currentTrace, currentAccumulatedThinking);
       }
       break;
 
     case 'tool_use':
-      if (currentAssistantElement && currentTextElement && !data.subagent) {
-        const bubble = currentAssistantElement.querySelector('.msg-bubble');
-        const toolCard = buildToolCard({ tool: data.tool, input: data.input, status: 'running' });
-        if (data.id) currentToolCards.set(data.id, toolCard);
-
-        // Si el bloque de texto actual está vacío (o es el placeholder), la tarjeta ocupa su lugar
-        if (!currentSegmentText.trim()) {
-          bubble.insertBefore(toolCard, currentTextElement);
-          currentTextElement.innerHTML = '';
-          currentTextElement.style.display = 'none';
-        } else {
-          // Cerrar el bloque de texto y abrir uno nuevo debajo de la herramienta
-          bubble.appendChild(toolCard);
-          const nextText = document.createElement('div');
-          nextText.className = 'text-body';
-          nextText.style.display = 'none';
-          bubble.appendChild(nextText);
-          currentTextElement = nextText;
-          currentSegmentText = '';
-        }
-        scrollToBottom();
+      if (currentTrace && !data.subagent) {
+        const step = traceAddStep(currentTrace, { tool: data.tool, input: data.input, status: 'running' });
+        if (data.id) currentToolCards.set(data.id, step);
+        // El texto sigue en un único bloque bajo el rastro: separar lo dicho antes y después de la herramienta
+        if (currentSegmentText.trim() && !/\n\s*$/.test(currentSegmentText)) currentSegmentText += '\n\n';
       }
       break;
 
     case 'tool_result': {
-      const card = currentToolCards.get(data.id);
-      if (card) {
-        setToolCardStatus(card, data.isError ? 'error' : 'done');
-        if (data.isError && data.content) {
-          card.insertAdjacentHTML('beforeend', `<pre class="claude-tool-body tool-error">${escapeHtml(data.content.slice(0, 600))}</pre>`);
-          card.open = true;
-        }
+      const step = currentToolCards.get(data.id);
+      if (step) {
+        setStepStatus(step, data.isError ? 'error' : 'done', data.isError ? data.content : '');
+        currentToolCards.delete(data.id);
+        traceRefresh(currentTrace);
       }
       break;
     }
@@ -2883,7 +2910,7 @@ function handleWsMessage(data) {
       break;
 
     case 'task_canceled':
-      finishToolCards('error');
+      finishToolCards('canceled');
       if (currentTextElement) {
         currentTextElement.style.display = '';
         currentTextElement.innerHTML += `<div style="color:var(--text-subtle); margin-top:8px; display:flex; align-items:center; gap:6px;">
@@ -5270,8 +5297,10 @@ function settlePermissionCard(id, allowed) {
 }
 
 function markToolCardWaiting(toolUseId, waiting) {
-  const card = toolUseId ? currentToolCards.get(toolUseId) : null;
-  if (card) card.classList.toggle('is-waiting', waiting);
+  const step = toolUseId ? currentToolCards.get(toolUseId) : null;
+  if (!step) return;
+  step.classList.toggle('is-waiting', waiting);
+  traceRefresh(step.closest('.work-trace'));
 }
 
 // --- Gestión de usuarios (admin) ----------------------------------------------

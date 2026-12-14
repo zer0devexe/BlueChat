@@ -34,6 +34,9 @@
   --danger: #dc3c3c;
   --success: #16a34a;
   --warning: #ca8a04;
+  /* Tonos de texto con contraste >= 4.5:1 sobre el fondo (los de arriba sirven de color de relleno) */
+  --text-dim: #62626c;
+  --danger-text: #b42323;
 
   /* Acento (azul BlueChat por defecto) */
   --accent: #1E63F0;
@@ -88,6 +91,8 @@
   --danger: #f05252;
   --success: #34c26b;
   --warning: #e5a92b;
+  --text-dim: #8b8b94;
+  --danger-text: #f05252;
 
   --accent: #4F8BFF;
   --accent-strong: #73A3FF;
@@ -1636,7 +1641,7 @@ kbd {
   flex-shrink: 0;
   margin-left: 4px;
   font-variant-numeric: tabular-nums;
-  color: var(--subtle);
+  color: var(--text-dim);
 }
 
 .work-trace.has-error .wt-ind { background: var(--warning); }
@@ -1651,7 +1656,7 @@ kbd {
   border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
   border-radius: 10px;
   background: color-mix(in srgb, var(--danger) 8%, transparent);
-  color: var(--danger);
+  color: var(--danger-text);
   font-size: 0.9rem;
 }
 .task-error svg { flex-shrink: 0; margin-top: 2px; }

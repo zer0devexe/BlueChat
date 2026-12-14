@@ -439,6 +439,47 @@
                     <button type="button" class="menu-row output-option only-mobile" data-value="Learning"><svg><use href="#i-text"/></svg><span>Aprendizaje</span><svg class="plus-check"><use href="#i-check"/></svg></button>
                   </div>
                 </div>
+                <div class="toolbar-left">
+                  <div class="custom-dropdown" id="dropdown-project">
+                    <button type="button" class="chip-btn" id="input-ws-pill" aria-haspopup="menu" aria-expanded="false" title="Carpeta del proyecto">
+                      <svg class="chip-lead"><use href="#i-folder"/></svg><span class="ws-name-text" id="input-ws-name">Proyecto</span>
+                      <svg class="chevron-icon"><use href="#i-chevron-down"/></svg>
+                    </button>
+                    <div class="dropdown-menu project-menu" id="menu-project" role="menu">
+                      <div class="dropdown-section-header">Carpetas recientes</div>
+                      <div id="project-recent-list"></div>
+                      <div class="dropdown-divider"></div>
+                      <button type="button" class="menu-row" id="btn-project-browse">
+                        <svg><use href="#i-folder"/></svg><span>Elegir otra carpeta…</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="custom-dropdown" id="dropdown-output">
+                    <button type="button" class="chip-btn" id="btn-output-trigger" aria-haspopup="listbox" aria-expanded="false" title="Estilo de respuesta">
+                      <svg class="chip-lead"><use href="#i-text"/></svg><span id="current-output-label">Estilo</span>
+                      <svg class="chevron-icon"><use href="#i-chevron-down"/></svg>
+                    </button>
+                    <div class="dropdown-menu output-menu" id="menu-output" role="listbox">
+                      <div class="dropdown-section-header">Estilo de respuesta</div>
+                      <div class="dropdown-item output-option" data-value="default" role="option">
+                        <div class="item-content"><div class="item-title">Predeterminado</div><div class="item-desc">Respuestas directas y eficientes</div></div>
+                        <svg class="item-check"><use href="#i-check"/></svg>
+                      </div>
+                      <div class="dropdown-item output-option" data-value="Explanatory" role="option">
+                        <div class="item-content"><div class="item-title">Explicativo</div><div class="item-desc">Explica las decisiones y el porqué del código</div></div>
+                        <svg class="item-check"><use href="#i-check"/></svg>
+                      </div>
+                      <div class="dropdown-item output-option" data-value="Learning" role="option">
+                        <div class="item-content"><div class="item-title">Aprendizaje</div><div class="item-desc">Te guía y te deja partes para que las hagas tú</div></div>
+                        <svg class="item-check"><use href="#i-check"/></svg>
+                      </div>
+                    </div>
+                  </div>
+                  <button type="button" class="chip-btn" id="btn-attach" title="Adjuntar archivos o imágenes">
+                    <svg class="chip-lead"><use href="#i-paperclip"/></svg><span>Archivos</span>
+                  </button>
+                </div>
               </div>
 
               <div class="input-meta-right">
@@ -458,32 +499,6 @@
                   </span>
                   <svg class="chevron-icon"><use href="#i-chevron-down"/></svg>
                 </button>
-
-                <div class="dropdown-menu model-menu" id="menu-model-options" role="listbox">
-                  <div id="dynamic-model-list"></div>
-
-                  <div class="dropdown-divider"></div>
-                  <div class="submenu effort-submenu" id="effort-submenu">
-                    <button type="button" class="dropdown-item submenu-trigger" aria-haspopup="listbox" aria-expanded="false">
-                      <span class="submenu-label">Esfuerzo</span>
-                      <span class="submenu-value" id="effort-current-label">Auto</span>
-                      <svg class="submenu-chevron"><use href="#i-chevron-right"/></svg>
-                    </button>
-                    <div class="submenu-flyout" id="effort-options" role="listbox"></div>
-                  </div>
-
-                  <div id="more-models-slot"></div>
-
-                  <div class="dropdown-divider"></div>
-                  <button type="button" class="dropdown-action-btn" id="btn-open-add-model">
-                    <svg><use href="#i-plus"/></svg>
-                    <span>Añadir modelo personalizado…</span>
-                  </button>
-                  <button type="button" class="dropdown-action-btn" id="btn-sync-models">
-                    <svg><use href="#i-refresh"/></svg>
-                    <span>Sincronizar con Anthropic</span>
-                  </button>
-                </div>
               </div>
 
                 <button type="button" class="icon-btn btn-voice" id="btn-voice" title="Dictar por voz" aria-label="Micrófono">
@@ -501,48 +516,6 @@
 
           <!-- Controles bajo la caja de texto -->
           <div class="composer-toolbar">
-            <div class="toolbar-left">
-              <div class="custom-dropdown" id="dropdown-project">
-                <button type="button" class="chip-btn" id="input-ws-pill" aria-haspopup="menu" aria-expanded="false" title="Carpeta del proyecto">
-                  <svg class="chip-lead"><use href="#i-folder"/></svg><span class="ws-name-text" id="input-ws-name">Proyecto</span>
-                  <svg class="chevron-icon"><use href="#i-chevron-down"/></svg>
-                </button>
-                <div class="dropdown-menu project-menu" id="menu-project" role="menu">
-                  <div class="dropdown-section-header">Carpetas recientes</div>
-                  <div id="project-recent-list"></div>
-                  <div class="dropdown-divider"></div>
-                  <button type="button" class="menu-row" id="btn-project-browse">
-                    <svg><use href="#i-folder"/></svg><span>Elegir otra carpeta…</span>
-                  </button>
-                </div>
-              </div>
-
-              <div class="custom-dropdown" id="dropdown-output">
-                <button type="button" class="chip-btn" id="btn-output-trigger" aria-haspopup="listbox" aria-expanded="false" title="Estilo de respuesta">
-                  <svg class="chip-lead"><use href="#i-text"/></svg><span id="current-output-label">Estilo</span>
-                  <svg class="chevron-icon"><use href="#i-chevron-down"/></svg>
-                </button>
-                <div class="dropdown-menu output-menu" id="menu-output" role="listbox">
-                  <div class="dropdown-section-header">Estilo de respuesta</div>
-                  <div class="dropdown-item output-option" data-value="default" role="option">
-                    <div class="item-content"><div class="item-title">Predeterminado</div><div class="item-desc">Respuestas directas y eficientes</div></div>
-                    <svg class="item-check"><use href="#i-check"/></svg>
-                  </div>
-                  <div class="dropdown-item output-option" data-value="Explanatory" role="option">
-                    <div class="item-content"><div class="item-title">Explicativo</div><div class="item-desc">Explica las decisiones y el porqué del código</div></div>
-                    <svg class="item-check"><use href="#i-check"/></svg>
-                  </div>
-                  <div class="dropdown-item output-option" data-value="Learning" role="option">
-                    <div class="item-content"><div class="item-title">Aprendizaje</div><div class="item-desc">Te guía y te deja partes para que las hagas tú</div></div>
-                    <svg class="item-check"><use href="#i-check"/></svg>
-                  </div>
-                </div>
-              </div>
-              <button type="button" class="chip-btn" id="btn-attach" title="Adjuntar archivos o imágenes">
-                <svg class="chip-lead"><use href="#i-paperclip"/></svg><span>Archivos</span>
-              </button>
-            </div>
-
             <div class="toolbar-right">
 
               <!-- Modo de ejecución -->

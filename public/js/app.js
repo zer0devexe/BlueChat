@@ -19,7 +19,8 @@ let isRunning = false;
 
 let currentAssistantElement = null;
 let currentTextElement = null;
-let currentThinkingElement = null;
+let currentTrace = null;
+let currentTraceStart = 0;
 let currentAccumulatedText = '';
 let currentAccumulatedThinking = '';
 // Texto del bloque visible actual (se reinicia tras cada herramienta para intercalar texto y acciones)
@@ -101,10 +102,6 @@ const dropdownModel = document.getElementById('dropdown-model');
 const btnModelTrigger = document.getElementById('btn-model-trigger');
 const currentModelName = document.getElementById('current-model-name');
 const currentModelTag = document.getElementById('current-model-tag');
-const menuModelOptions = document.getElementById('menu-model-options');
-const dynamicModelList = document.getElementById('dynamic-model-list');
-const btnOpenAddModel = document.getElementById('btn-open-add-model');
-const btnSyncModels = document.getElementById('btn-sync-models');
 
 const dropdownMode = document.getElementById('dropdown-mode');
 const btnModeTrigger = document.getElementById('btn-mode-trigger');
@@ -766,7 +763,7 @@ function applyModelsList(models, defaultModel) {
       || availableModelsList[0];
     setModel(fallback.id, fallback.name, fallback.tag);
   }
-  renderModelDropdown();
+  updateModelTrigger();
 }
 
 // Consultar a Anthropic los modelos actuales al abrir la app (sin avisos si falla)
@@ -882,7 +879,7 @@ function bcDialog({ title, message = '', input = null, confirmText = 'Aceptar', 
   });
 }
 
-// Proyectos del usuario (nombre + carpeta), como en ChatGPT
+// Proyectos del usuario (nombre + carpeta)
 let userProjects = [];
 let activeProjectName = null;
 let projectsCollapsed = readPref('bluechat_projects_collapsed', '') === '1';
@@ -936,7 +933,7 @@ async function patchSession(id, patch) {
   }
 }
 
-// Título largo: al pasar el ratón se desliza hasta el final (como en ChatGPT)
+// Título largo: al pasar el ratón se desliza hasta el final
 function setupTitleMarquee(item) {
   const wrap = item.querySelector('.session-title-wrap');
   const text = item.querySelector('.session-title-text');
@@ -1571,21 +1568,21 @@ function resumeLiveTask(live) {
   const msg = live.message || {};
   startStreamingAssistant();
   lastTaskSeq = live.seq || 0;
-  const bubble = currentAssistantElement.querySelector('.msg-bubble');
+  if (msg.time) currentTraceStart = msg.time;
   for (const t of msg.tools || []) {
     if (t.subagent) continue;
-    const card = buildToolCard(t);
-    bubble.insertBefore(card, currentTextElement);
-    if (t.status === 'running' && t.id) currentToolCards.set(t.id, card);
+    const step = traceAddStep(currentTrace, { ...t, status: t.status === 'error' ? 'running' : t.status });
+    if (t.status === 'error') setStepStatus(step, 'error', t.error || '');
+    if (t.status === 'running' && t.id) currentToolCards.set(t.id, step);
   }
   if (msg.thinking) {
     currentAccumulatedThinking = msg.thinking;
-    currentThinkingElement.style.display = 'block';
-    currentThinkingElement.querySelector('.thinking-content').textContent = msg.thinking;
+    traceSetThinking(currentTrace, msg.thinking);
   }
   currentAccumulatedText = msg.text || '';
   currentSegmentText = currentAccumulatedText;
   if (currentSegmentText.trim()) {
+    currentTextElement.style.display = '';
     currentTextElement.innerHTML = renderMarkdown(currentSegmentText);
   }
   setRunning(true);
@@ -1837,17 +1834,105 @@ function friendlyStep(tool, input) {
   }
 }
 
-function buildToolCard(t) {
-  // Solo una línea con lo que está haciendo; sin comandos ni nada que desplegar
-  const card = document.createElement('div');
-  card.className = `claude-tool claude-step is-${t.status || 'running'}`;
-  card.innerHTML = `<span class="tool-status"></span><span class="step-text">${escapeHtml(friendlyStep(t.tool, t.input))}</span>`;
-  return card;
+// --- Rastro de trabajo: una sola línea por respuesta, desplegable con todos los pasos ---
+function stepDetailText(tool, input) {
+  const i = input || {};
+  if (tool === 'Bash' && i.command) return String(i.command).replace(/\s+/g, ' ').trim();
+  return describeTool(tool, i).target || '';
 }
 
-function setToolCardStatus(card, status) {
-  card.classList.remove('is-running', 'is-done', 'is-error');
-  card.classList.add(`is-${status}`);
+function formatTraceSecs(secs) {
+  if (secs < 60) return `${secs}s`;
+  const m = Math.floor(secs / 60);
+  const r = secs % 60;
+  return r ? `${m} min ${r}s` : `${m} min`;
+}
+
+function buildWorkTrace() {
+  const el = document.createElement('details');
+  el.className = 'work-trace';
+  el.innerHTML = `
+    <summary class="wt-summary">
+      <span class="wt-ind" aria-hidden="true"></span>
+      <span class="wt-label">Pensando…</span>
+      <span class="wt-count"></span>
+      <svg class="wt-chevron" aria-hidden="true"><use href="#i-chevron-down"/></svg>
+    </summary>
+    <div class="wt-body">
+      <div class="wt-thinking" hidden>
+        <div class="wt-thinking-title">Razonamiento</div>
+        <div class="thinking-content"></div>
+      </div>
+      <ol class="wt-steps"></ol>
+    </div>`;
+  return el;
+}
+
+function pluralSteps(n) {
+  return `${n} ${n === 1 ? 'paso' : 'pasos'}`;
+}
+
+function traceAddStep(trace, t) {
+  const li = document.createElement('li');
+  const label = friendlyStep(t.tool, t.input);
+  const detail = stepDetailText(t.tool, t.input);
+  li.className = `wt-step is-${t.status || 'running'}`;
+  li.dataset.label = label;
+  li.innerHTML = `<span class="wt-dot" aria-hidden="true"></span><div class="wt-step-main"><span class="wt-step-text">${escapeHtml(label)}</span>${detail ? `<code class="wt-cmd" title="${escapeHtml(detail)}">${escapeHtml(detail)}</code>` : ''}</div>`;
+  trace.querySelector('.wt-steps').appendChild(li);
+  traceRefresh(trace);
+  return li;
+}
+
+function setStepStatus(li, status, errorText = '') {
+  li.classList.remove('is-running', 'is-done', 'is-error', 'is-waiting');
+  li.classList.add(`is-${status}`);
+  if (status === 'error' && errorText && !li.querySelector('.wt-err')) {
+    li.querySelector('.wt-step-main').insertAdjacentHTML('beforeend',
+      `<details class="wt-err"><summary>Ver detalle</summary><pre>${escapeHtml(String(errorText).slice(0, 600))}</pre></details>`);
+  }
+}
+
+function traceRefresh(trace) {
+  if (!trace || trace.classList.contains('is-finished')) return;
+  const steps = trace.querySelectorAll('.wt-step');
+  const last = steps[steps.length - 1];
+  trace.querySelector('.wt-label').textContent = last ? last.dataset.label : 'Pensando…';
+  trace.querySelector('.wt-count').textContent = steps.length ? `· ${pluralSteps(steps.length)}` : '';
+  trace.classList.toggle('has-waiting', !!trace.querySelector('.wt-step.is-waiting'));
+}
+
+function traceSetThinking(trace, text) {
+  if (!trace) return;
+  const box = trace.querySelector('.wt-thinking');
+  box.hidden = !text;
+  box.querySelector('.thinking-content').textContent = text || '';
+}
+
+// Cerrar el rastro: se pliega y resume "Hecho · N pasos · Xs". Sin pasos ni razonamiento, desaparece.
+function traceFinish(trace, status = 'done', durationMs = 0) {
+  if (!trace) return;
+  trace.querySelectorAll('.wt-step.is-running, .wt-step.is-waiting').forEach(li => setStepStatus(li, 'done'));
+  const n = trace.querySelectorAll('.wt-step').length;
+  const hasThinking = !trace.querySelector('.wt-thinking').hidden;
+  if (!n && !hasThinking) { trace.remove(); return; }
+  trace.classList.remove('is-running', 'has-waiting');
+  trace.classList.add('is-finished', `is-${status}`);
+  trace.open = false;
+  const secs = durationMs > 0 ? Math.max(1, Math.round(durationMs / 1000)) : 0;
+  const head = { done: 'Hecho', error: 'Error', canceled: 'Detenido' }[status] || 'Hecho';
+  const parts = [n ? pluralSteps(n) : 'Razonamiento', secs ? formatTraceSecs(secs) : ''].filter(Boolean);
+  trace.querySelector('.wt-label').textContent = head;
+  trace.querySelector('.wt-count').textContent = `· ${parts.join(' · ')}`;
+}
+
+function assistantRowHtml(bodyHtml = '') {
+  return `
+    <div class="assistant-head">
+      <div class="claude-avatar-mini brand-logo"><span class="raptor-mark dino-mini" aria-hidden="true"></span></div>
+      <span class="assistant-name">Blue</span>
+    </div>
+    <div class="msg-bubble">${bodyHtml}</div>`;
 }
 
 function startStreamingAssistant() {
@@ -1859,25 +1944,15 @@ function startStreamingAssistant() {
 
   const row = document.createElement('div');
   row.className = 'msg-row assistant';
-
-  row.innerHTML = `
-    <div class="assistant-head">
-      <div class="claude-avatar-mini brand-logo"><span class="raptor-mark dino-mini" aria-hidden="true"></span></div>
-      <span class="assistant-name">Blue</span>
-    </div>
-    <div class="msg-bubble">
-      <details class="claude-thinking" style="display: none;">
-        <summary>Pensando...</summary>
-        <div class="thinking-content" style="margin-top:6px;"></div>
-      </details>
-      <div class="text-body"><em>Pensando...</em></div>
-    </div>
-  `;
+  row.innerHTML = assistantRowHtml('<div class="text-body" style="display:none"></div>');
+  currentTrace = buildWorkTrace();
+  currentTrace.classList.add('is-running');
+  currentTraceStart = Date.now();
+  row.querySelector('.msg-bubble').prepend(currentTrace);
 
   messagesContainer.appendChild(row);
 
   currentAssistantElement = row;
-  currentThinkingElement = row.querySelector('.claude-thinking');
   currentTextElement = row.querySelector('.text-body');
 
   scrollToBottom();
@@ -1886,38 +1961,19 @@ function startStreamingAssistant() {
 function appendAssistantMsgStatic(msg) {
   const row = document.createElement('div');
   row.className = 'msg-row assistant';
+  row.innerHTML = assistantRowHtml(`<div class="text-body">${renderMarkdown(msg.text || '')}</div>`);
 
-  let thinkingHtml = '';
-  if (msg.thinking) {
-    thinkingHtml = `
-      <details class="claude-thinking">
-        <summary>Razonamiento</summary>
-        <div class="thinking-content" style="margin-top:6px;">${escapeHtml(msg.thinking)}</div>
-      </details>
-    `;
-  }
-
-  const renderedContent = renderMarkdown(msg.text || '');
-
-  row.innerHTML = `
-    <div class="assistant-head">
-      <div class="claude-avatar-mini brand-logo"><span class="raptor-mark dino-mini" aria-hidden="true"></span></div>
-      <span class="assistant-name">Blue</span>
-    </div>
-    <div class="msg-bubble">
-      ${thinkingHtml}
-      <div class="text-body">${renderedContent}</div>
-    </div>
-  `;
-
-  if (Array.isArray(msg.tools) && msg.tools.length) {
-    const bubble = row.querySelector('.msg-bubble');
-    const textBody = row.querySelector('.text-body');
-    for (const t of msg.tools) {
-      if (t.subagent) continue;
-      // Una herramienta que quedó en 'running' en el historial ya no se está ejecutando
-      bubble.insertBefore(buildToolCard({ ...t, status: t.status === 'error' ? 'error' : 'done' }), textBody);
-    }
+  const tools = Array.isArray(msg.tools) ? msg.tools.filter(t => !t.subagent) : [];
+  if (tools.length || msg.thinking) {
+    const trace = buildWorkTrace();
+    // Una herramienta que quedó en 'running' en el historial ya no se está ejecutando
+    tools.forEach(t => {
+      const step = traceAddStep(trace, { ...t, status: 'done' });
+      if (t.status === 'error') setStepStatus(step, 'error', t.error || '');
+    });
+    if (msg.thinking) traceSetThinking(trace, msg.thinking);
+    row.querySelector('.msg-bubble').prepend(trace);
+    traceFinish(trace, msg.status === 'error' ? 'error' : 'done', msg.duration || 0);
   }
 
   appendFileCards(row, msg.files);
@@ -1925,7 +1981,7 @@ function appendAssistantMsgStatic(msg) {
   appendCostFooter(row, msg.cost);
 }
 
-// Archivos que ha creado la respuesta (como en ChatGPT): tarjeta para abrir o descargar; las imágenes, con miniatura
+// Archivos que ha creado la respuesta: tarjeta para abrir o descargar; las imágenes, con miniatura
 const FILE_KIND_LABEL = { pdf: 'PDF', doc: 'Documento', sheet: 'Hoja de cálculo', slides: 'Presentación', image: 'Imagen' };
 function appendFileCards(row, files) {
   if (!row || !Array.isArray(files) || !files.length) return;
@@ -2054,15 +2110,7 @@ function renderAssistantCard(htmlContent) {
   emptyState.style.display = 'none';
   const row = document.createElement('div');
   row.className = 'msg-row assistant';
-  row.innerHTML = `
-    <div class="assistant-head">
-      <div class="claude-avatar-mini brand-logo"><span class="raptor-mark dino-mini" aria-hidden="true"></span></div>
-      <span class="assistant-name">Blue</span>
-    </div>
-    <div class="msg-bubble">
-      <div class="text-body">${htmlContent}</div>
-    </div>
-  `;
+  row.innerHTML = assistantRowHtml(`<div class="text-body">${htmlContent}</div>`);
   messagesContainer.appendChild(row);
   scrollToBottom();
   return row;
@@ -2689,10 +2737,9 @@ function renderMessageQueue() {
 
 // Marcar como terminadas las herramientas que no recibieron resultado (fin de tarea, error o cancelación)
 function finishToolCards(status = 'done') {
-  for (const card of currentToolCards.values()) {
-    if (card.classList.contains('is-running')) setToolCardStatus(card, status);
-  }
   currentToolCards.clear();
+  traceFinish(currentTrace, status, currentTraceStart ? Date.now() - currentTraceStart : 0);
+  currentTrace = null;
 }
 
 const TASK_STREAM_EVENTS = new Set(['stream_delta', 'stream_raw', 'stream_thinking', 'tool_use', 'tool_result']);
@@ -2795,47 +2842,27 @@ function handleWsMessage(data) {
       break;
 
     case 'stream_thinking':
-      if (currentThinkingElement) {
+      if (currentTrace) {
         currentAccumulatedThinking += data.thinking;
-        currentThinkingElement.style.display = 'block';
-        currentThinkingElement.querySelector('.thinking-content').textContent = currentAccumulatedThinking;
-        scrollToBottom();
+        traceSetThinking(currentTrace, currentAccumulatedThinking);
       }
       break;
 
     case 'tool_use':
-      if (currentAssistantElement && currentTextElement && !data.subagent) {
-        const bubble = currentAssistantElement.querySelector('.msg-bubble');
-        const toolCard = buildToolCard({ tool: data.tool, input: data.input, status: 'running' });
-        if (data.id) currentToolCards.set(data.id, toolCard);
-
-        // Si el bloque de texto actual está vacío (o es el placeholder), la tarjeta ocupa su lugar
-        if (!currentSegmentText.trim()) {
-          bubble.insertBefore(toolCard, currentTextElement);
-          currentTextElement.innerHTML = '';
-          currentTextElement.style.display = 'none';
-        } else {
-          // Cerrar el bloque de texto y abrir uno nuevo debajo de la herramienta
-          bubble.appendChild(toolCard);
-          const nextText = document.createElement('div');
-          nextText.className = 'text-body';
-          nextText.style.display = 'none';
-          bubble.appendChild(nextText);
-          currentTextElement = nextText;
-          currentSegmentText = '';
-        }
-        scrollToBottom();
+      if (currentTrace && !data.subagent) {
+        const step = traceAddStep(currentTrace, { tool: data.tool, input: data.input, status: 'running' });
+        if (data.id) currentToolCards.set(data.id, step);
+        // El texto sigue en un único bloque bajo el rastro: separar lo dicho antes y después de la herramienta
+        if (currentSegmentText.trim() && !/\n\s*$/.test(currentSegmentText)) currentSegmentText += '\n\n';
       }
       break;
 
     case 'tool_result': {
-      const card = currentToolCards.get(data.id);
-      if (card) {
-        setToolCardStatus(card, data.isError ? 'error' : 'done');
-        if (data.isError && data.content) {
-          card.insertAdjacentHTML('beforeend', `<pre class="claude-tool-body tool-error">${escapeHtml(data.content.slice(0, 600))}</pre>`);
-          card.open = true;
-        }
+      const step = currentToolCards.get(data.id);
+      if (step) {
+        setStepStatus(step, data.isError ? 'error' : 'done', data.isError ? data.content : '');
+        currentToolCards.delete(data.id);
+        traceRefresh(currentTrace);
       }
       break;
     }
@@ -2887,7 +2914,7 @@ function handleWsMessage(data) {
       break;
 
     case 'task_canceled':
-      finishToolCards('error');
+      finishToolCards('canceled');
       if (currentTextElement) {
         currentTextElement.style.display = '';
         currentTextElement.innerHTML += `<div style="color:var(--text-subtle); margin-top:8px; display:flex; align-items:center; gap:6px;">
@@ -3441,92 +3468,10 @@ function handlePromptInputSlash() {
 // ==========================================================================
 // 10. Gestión Dinámica de Modelos
 // ==========================================================================
-function renderModelDropdown() {
-  if (!dynamicModelList) return;
-  dynamicModelList.innerHTML = '';
-
-  const claudeModels = availableModelsList.filter(m => !m.provider);
-  const mainModels = claudeModels.filter(m => !m.legacy);
-  const legacyModels = claudeModels.filter(m => m.legacy);
-
-  // Claude, ChatGPT y Gemini, cada uno en su submenú
-  const groups = [['claude', 'Claude', mainModels]].concat(
-    Object.entries(PROVIDER_LABELS).map(([provider, label]) => [provider, label, availableModelsList.filter(m => m.provider === provider)])
-  );
-  groups.forEach(([provider, label, models]) => {
-    if (!models.length) return;
-    const connected = providersStatus[provider]?.loggedIn;
-    const active = models.some(m => m.id === selectedModel);
-    const group = document.createElement('div');
-    group.className = `submenu provider-models${active ? ' has-selected' : ''}`;
-    group.dataset.provider = provider;
-    group.innerHTML = `
-      <button type="button" class="dropdown-item submenu-trigger" aria-haspopup="listbox" aria-expanded="false">
-        <span class="submenu-label">${escapeHtml(label)}${connected === false ? ' <span class="provider-off">sin conectar</span>' : ''}</span>
-        <svg class="submenu-chevron"><use href="#i-chevron-right"/></svg>
-      </button>
-      <div class="submenu-flyout" role="listbox"></div>
-    `;
-    const flyout = group.querySelector('.submenu-flyout');
-    if (provider === 'gemini') {
-      const switcher = buildGeminiBackendSwitch();
-      if (switcher) flyout.appendChild(switcher);
-    }
-    models.forEach(m => flyout.appendChild(buildModelOption(m)));
-    bindSubmenu(group);
-    dynamicModelList.appendChild(group);
-  });
-
-  // Submenú "Más modelos" con las generaciones anteriores
-  const moreSlot = document.getElementById('more-models-slot');
-  if (moreSlot) {
-    moreSlot.innerHTML = '';
-    if (legacyModels.length > 0) {
-      const more = document.createElement('div');
-      more.className = 'submenu more-models';
-      more.innerHTML = `
-        <button type="button" class="dropdown-item submenu-trigger" aria-haspopup="listbox" aria-expanded="false">
-          <span class="submenu-label">Más modelos</span>
-          <svg class="submenu-chevron"><use href="#i-chevron-right"/></svg>
-        </button>
-        <div class="submenu-flyout" role="listbox"></div>
-      `;
-      const flyout = more.querySelector('.submenu-flyout');
-      legacyModels.forEach(m => flyout.appendChild(buildModelOption(m, { compact: true })));
-      bindSubmenu(more);
-      moreSlot.appendChild(more);
-    }
-  }
-
-  updateModelTrigger();
-  refreshModelSelectionMarks();
-  if (shellReady) renderEffortOptions();
-}
 
 // Elegir con qué CLI se usa Gemini (solo si el servidor tiene los dos)
 const GEMINI_BACKEND_LABELS = { antigravity: 'Antigravity', gemini: 'Gemini CLI' };
 
-function buildGeminiBackendSwitch() {
-  const status = providersStatus.gemini;
-  if (!status || !Array.isArray(status.backends) || status.backends.length < 2) return null;
-  const wrap = document.createElement('div');
-  wrap.className = 'gemini-backend-switch';
-  wrap.setAttribute('role', 'group');
-  wrap.setAttribute('aria-label', 'Usar Gemini con');
-  status.backends.forEach(backend => {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `gemini-backend-option${status.backend === backend ? ' active' : ''}`;
-    btn.textContent = GEMINI_BACKEND_LABELS[backend] || backend;
-    btn.setAttribute('aria-pressed', status.backend === backend ? 'true' : 'false');
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (status.backend !== backend) setGeminiBackend(backend);
-    });
-    wrap.appendChild(btn);
-  });
-  return wrap;
-}
 
 async function setGeminiBackend(backend) {
   try {
@@ -3540,67 +3485,11 @@ async function setGeminiBackend(backend) {
     providersStatus = data.providers;
     applyModelsList(data.models, data.defaultModel);
     showToast(`Gemini ahora usa ${GEMINI_BACKEND_LABELS[backend] || backend}`);
-    // Mantener abierto el submenú de Gemini tras redibujar
-    const gemini = dynamicModelList.querySelector('.provider-models[data-provider="gemini"]');
-    if (gemini) {
-      gemini.classList.add('open');
-      placeSubmenuFlyout(gemini);
-    }
   } catch (err) {
     showToast(`Gemini: ${err.message}`);
   }
 }
 
-function buildModelOption(m, { compact = false } = {}) {
-  const isSelected = selectedModel === m.id;
-  const isUserModel = m.custom && m.source !== 'anthropic';
-  const item = document.createElement('div');
-  item.className = `dropdown-item model-option${compact ? ' model-option-compact' : ''}${isSelected ? ' selected' : ''}`;
-  item.setAttribute('role', 'option');
-  item.setAttribute('aria-selected', isSelected ? 'true' : 'false');
-  item.setAttribute('data-model', m.id);
-
-  const deleteBtn = isUserModel
-    ? `<button type="button" class="btn-del-model" data-id="${escapeHtml(m.id)}" title="Eliminar modelo" aria-label="Eliminar modelo"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></button>`
-    : '';
-
-  const multiplier = costMultiplier(m);
-  const subscription = isSubscriptionBilling();
-  const priceLine = subscription || m.provider
-    ? ''
-    : (m.pricing ? `${formatPrice(m.pricing.input)} entrada · ${formatPrice(m.pricing.output)} salida / MTok` : 'Precio no disponible');
-  const chipTitle = subscription
-    ? `Consumo relativo según la tarifa del modelo: cuanto más alto, antes gastas el límite de uso de ${planLabel()}`
-    : 'Gasto relativo al modelo más barato';
-  item.title = m.pricing && !subscription
-    ?`${m.name}\nEntrada: ${formatPrice(m.pricing.input)} / MTok\nSalida: ${formatPrice(m.pricing.output)} / MTok${m.pricing.cacheRead != null ? `\nCaché (lectura): ${formatPrice(m.pricing.cacheRead)} / MTok` : ''}`
-    : m.name;
-
-  item.innerHTML = `
-    <div class="item-content">
-      <div class="item-title-row">
-        <span class="item-title">${escapeHtml(shortModelName(m.name))}</span>
-        ${multiplier ? `<span class="cost-chip" title="${escapeHtml(chipTitle)}">${multiplier}</span>` : ''}
-      </div>
-      ${compact ? '' : `<div class="item-desc">${escapeHtml(m.desc || m.id)}</div>${priceLine ? `<div class="item-price">${escapeHtml(priceLine)}</div>` : ''}`}
-    </div>
-    ${deleteBtn}
-    <svg class="item-check"><use href="#i-check"/></svg>
-  `;
-
-  item.addEventListener('click', (e) => {
-    e.stopPropagation();
-    const delBtn = e.target.closest('.btn-del-model');
-    if (delBtn) {
-      deleteCustomModel(delBtn.getAttribute('data-id'));
-      return;
-    }
-    setModel(m.id, m.name, m.tag);
-    closeAllDropdowns();
-  });
-
-  return item;
-}
 
 function shortModelName(name) {
   return String(name || '').replace(/^Claude\s+/i, '');
@@ -3696,26 +3585,13 @@ function updateModelTrigger() {
   if (currentModelTag) {
     currentModelTag.textContent = modelSupportsEffort(selectedModel) ? effortLabel(effectiveEffort() || 'auto') : '';
   }
-  const effortSubmenu = document.getElementById('effort-submenu');
-  if (effortSubmenu) effortSubmenu.hidden = !modelSupportsEffort(selectedModel);
 }
 
-function refreshModelSelectionMarks() {
-  document.querySelectorAll('.model-option').forEach(opt => {
-    const isMatch = opt.getAttribute('data-model') === selectedModel;
-    opt.classList.toggle('selected', isMatch);
-    opt.setAttribute('aria-selected', isMatch ? 'true' : 'false');
-  });
-  const more = document.querySelector('.more-models');
-  if (more) more.classList.toggle('has-selected', !!more.querySelector('.model-option.selected'));
-}
 
 function setModel(modelId) {
   selectedModel = modelId;
   writePref('bluechat_model', modelId);
   updateModelTrigger();
-  refreshModelSelectionMarks();
-  renderEffortOptions();
 }
 
 function openCustomModelModal() {
@@ -3799,12 +3675,6 @@ async function deleteCustomModel(id) {
 }
 
 async function handleSyncModels() {
-  const btn = btnSyncModels;
-  if (btn) {
-    btn.disabled = true;
-    const span = btn.querySelector('span');
-    if (span) span.textContent = 'Sincronizando...';
-  }
   try {
     const res = await authFetch('/api/models/sync', { method: 'POST' });
     const data = await res.json();
@@ -3818,11 +3688,6 @@ async function handleSyncModels() {
   } catch (err) {
     showToast('Error sincronizando con Anthropic: ' + err.message);
   } finally {
-    if (btn) {
-      btn.disabled = false;
-      const span = btn.querySelector('span');
-      if (span) span.textContent = 'Sincronizar con Anthropic';
-    }
     closeAllDropdowns();
   }
 }
@@ -3923,8 +3788,6 @@ function setupEventListeners() {
   if (btnToggleKeyVis) btnToggleKeyVis.addEventListener('click', toggleKeyVisibility);
 
   // Custom Model Modal listeners
-  if (btnOpenAddModel) btnOpenAddModel.addEventListener('click', openCustomModelModal);
-  if (btnSyncModels) btnSyncModels.addEventListener('click', handleSyncModels);
   if (btnCloseCustomModelModal) btnCloseCustomModelModal.addEventListener('click', closeCustomModelModal);
   if (btnCancelCustomModelModal) btnCancelCustomModelModal.addEventListener('click', closeCustomModelModal);
   if (btnSaveCustomModel) btnSaveCustomModel.addEventListener('click', handleSaveCustomModel);
@@ -3937,7 +3800,7 @@ function initModelAndMode() {
   const rawModel = sanitizeStoredModel(localStorage.getItem('bluechat_model'));
   const modelInfo = getModelInfo(rawModel);
   setModel(modelInfo.id, modelInfo.name, modelInfo.tag);
-  renderModelDropdown();
+  updateModelTrigger();
 
   let savedMode = localStorage.getItem('bluechat_mode') || 'auto';
   if (savedMode === 'acceptEdits') {
@@ -3982,7 +3845,6 @@ function closeAllDropdowns() {
     dd.classList.remove('open');
     dd.querySelector('[aria-expanded]')?.setAttribute('aria-expanded', 'false');
   });
-  document.querySelectorAll('.submenu.open').forEach(el => el.classList.remove('open'));
 }
 
 function setupDropdowns() {
@@ -4088,6 +3950,8 @@ function closeModelPicker() {
 function openModelPicker() {
   closeAllDropdowns();
   if (mpOpen) { closeModelPicker(); return; }
+  if (mobileQuery.matches) document.activeElement?.blur?.();
+  mpLastWidth = innerWidth;
   const providers = MP_PROVIDERS.filter(p => availableModelsList.some(m => mpProviderOf(m) === p.id));
   const favs = mpFavorites();
   let tab = readPref(MP_TAB_KEY, '') || (favs.length ? 'fav' : mpProviderOf(getModelInfo(selectedModel) || {}));
@@ -4210,7 +4074,7 @@ function openModelPicker() {
     if (!t) return;
     if (t.dataset.tab) { tab = t.dataset.tab; writePref(MP_TAB_KEY, tab); search.value = ''; active = -1; draw(); if (!mobileQuery.matches) search.focus(); }
     else if (t.dataset.fav) { mpToggleFavorite(t.dataset.fav); drawList(); }
-    else if (t.dataset.effort) { selectedEffort = t.dataset.effort; writePref('bluechat_effort', selectedEffort); renderEffortOptions(); updateModelTrigger(); drawEffort(); drawMode(); }
+    else if (t.dataset.effort) { selectedEffort = t.dataset.effort; writePref('bluechat_effort', selectedEffort); updateModelTrigger(); drawEffort(); drawMode(); }
     else if (t.dataset.mode) { setPermissionMode(t.dataset.mode, null, EXECUTION_MODES[t.dataset.mode]?.label); drawEffort(); drawMode(); }
     else if (t.dataset.backend) { if (providersStatus.gemini?.backend !== t.dataset.backend) { await setGeminiBackend(t.dataset.backend); draw(); } }
     else if (t.dataset.act === 'add') { closeModelPicker(); openCustomModelModal(); }
@@ -4232,6 +4096,16 @@ function openModelPicker() {
 
   document.body.appendChild(root);
   mpOpen = root;
+  // Si el cuadro de texto se mueve (p. ej. al pasar del inicio a la conversación), el selector lo sigue
+  let lastAnchor = '';
+  const follow = () => {
+    if (mpOpen !== root) return;
+    const a = btnModelTrigger.getBoundingClientRect();
+    const key = `${a.left},${a.top}`;
+    if (key !== lastAnchor) { lastAnchor = key; place(); }
+    requestAnimationFrame(follow);
+  };
+  requestAnimationFrame(follow);
   btnModelTrigger?.setAttribute('aria-expanded', 'true');
   draw();
   if (!mobileQuery.matches) search.focus();
@@ -4250,7 +4124,13 @@ document.addEventListener('keydown', (e) => {
     showToast(`Modelo: ${shortModelName(m.name)}`);
   }
 });
-addEventListener('resize', () => { if (mpOpen) closeModelPicker(); });
+// Solo se cierra si cambia el ancho: en móvil el teclado virtual cambia el alto
+let mpLastWidth = innerWidth;
+addEventListener('resize', () => {
+  if (innerWidth === mpLastWidth) return;
+  mpLastWidth = innerWidth;
+  if (mpOpen) closeModelPicker();
+});
 
 // ==========================================================================
 // 10. Interfaz: inicio/conversación, incógnito, personalización y menús
@@ -4554,39 +4434,6 @@ async function savePersonalization() {
 }
 
 // --- Submenús y desplegables ------------------------------------------------
-function bindSubmenu(submenu) {
-  const trigger = submenu.querySelector('.submenu-trigger');
-  const setOpen = (open) => {
-    submenu.classList.toggle('open', open);
-    trigger.setAttribute('aria-expanded', open ? 'true' : 'false');
-    if (open) placeSubmenuFlyout(submenu);
-    // Integrado, el submenú hace crecer el menú: recolocarlo para que siga cabiendo en pantalla
-    const dropdown = submenu.closest('.custom-dropdown');
-    if (dropdown && submenu.closest('.submenus-inline')) placeDropdownMenu(dropdown);
-  };
-  trigger.addEventListener('click', (e) => {
-    e.stopPropagation();
-    const willOpen = !submenu.classList.contains('open');
-    submenu.parentElement.closest('.dropdown-menu')?.querySelectorAll('.submenu.open').forEach(s => s !== submenu && s.classList.remove('open'));
-    setOpen(willOpen);
-  });
-  // En escritorio se abren al pasar el ratón, como en claude.ai. Al salir se espera un momento
-  // antes de cerrar, para que dé tiempo a llevar el ratón hasta el submenú.
-  const canHover = window.matchMedia('(hover: hover) and (min-width: 769px)');
-  let closeTimer = null;
-  // Con los submenús integrados (menú con scroll o sin sitio al lado) se abren con clic
-  const hoverable = () => canHover.matches && !submenu.closest('.submenus-inline');
-  submenu.addEventListener('mouseenter', () => {
-    if (!hoverable()) return;
-    clearTimeout(closeTimer);
-    setOpen(true);
-  });
-  submenu.addEventListener('mouseleave', () => {
-    if (!hoverable()) return;
-    clearTimeout(closeTimer);
-    closeTimer = setTimeout(() => setOpen(false), 300);
-  });
-}
 
 function bindDropdown(dropdownId, triggerId, onOpen) {
   const dropdown = document.getElementById(dropdownId);
@@ -4609,7 +4456,7 @@ function bindDropdown(dropdownId, triggerId, onOpen) {
 function placeDropdownMenu(dropdown) {
   const menu = dropdown.querySelector(':scope > .dropdown-menu');
   if (!menu) return;
-  menu.classList.remove('flip-up', 'flip-down', 'menu-scroll', 'submenus-inline');
+  menu.classList.remove('flip-up', 'flip-down', 'menu-scroll');
   menu.style.maxHeight = '';
   menu.style.left = '';
   menu.style.right = '';
@@ -4620,12 +4467,6 @@ function placeDropdownMenu(dropdown) {
     menu.style.right = `${parseFloat(css.right) - (8 - rect.left)}px`;
   } else if (rect.right > window.innerWidth - 8 && css.left !== 'auto') {
     menu.style.left = `${parseFloat(css.left) - (rect.right - window.innerWidth + 8)}px`;
-  }
-  // Los submenús se abren a la izquierda; si ahí no caben (los taparía la barra lateral), van integrados.
-  // Se decide antes de medir el alto porque integrados hacen crecer el menú.
-  const bounds = (dropdown.closest('.main-content') || document.body).getBoundingClientRect();
-  if (menu.querySelector('.submenu') && menu.getBoundingClientRect().left - bounds.left < 280) {
-    menu.classList.add('submenus-inline');
   }
   const anchor = dropdown.getBoundingClientRect();
   const needed = menu.scrollHeight + 12;
@@ -4644,64 +4485,16 @@ function placeDropdownMenu(dropdown) {
   const available = (opensDown ? spaceBelow : spaceAbove) - 16;
   if (needed > available) {
     menu.style.maxHeight = `${Math.max(available, 160)}px`;
-    menu.classList.add('menu-scroll', 'submenus-inline');
+    menu.classList.add('menu-scroll');
   }
 }
 
-// Submenú lateral: alinearlo por arriba o por abajo para que no se salga de la pantalla
-function placeSubmenuFlyout(submenu) {
-  const flyout = submenu.querySelector(':scope > .submenu-flyout');
-  if (!flyout || mobileQuery.matches || submenu.closest('.submenus-inline')) return;
-  flyout.classList.remove('flyout-up');
-  flyout.style.top = '';
-  flyout.style.bottom = '';
-  flyout.style.maxHeight = `${Math.min(440, window.innerHeight - 16)}px`;
-  let rect = flyout.getBoundingClientRect();
-  if (rect.bottom > window.innerHeight - 8) flyout.classList.add('flyout-up');
-  // Si al abrirlo hacia arriba se sale por arriba, se baja lo justo para que se vea entero
-  rect = flyout.getBoundingClientRect();
-  if (rect.top < 8) {
-    const css = getComputedStyle(flyout);
-    flyout.style.bottom = `${parseFloat(css.bottom) - (8 - rect.top)}px`;
-  }
-}
 
 // Recolocar el menú abierto si cambia el tamaño de la ventana (girar el móvil, teclado…)
 window.addEventListener('resize', () => {
   document.querySelectorAll('.custom-dropdown.open').forEach(placeDropdownMenu);
 });
 
-function renderEffortOptions() {
-  const list = document.getElementById('effort-options');
-  if (!list) return;
-  list.innerHTML = '';
-  // Solo los niveles que admite el modelo elegido (Auto siempre está)
-  const supported = effortLevelsFor(selectedModel);
-  const current = effectiveEffort() || 'auto';
-  EFFORT_OPTIONS.filter(opt => opt.value === 'auto' || supported.includes(opt.value)).forEach(opt => {
-    const item = document.createElement('div');
-    item.className = `dropdown-item${opt.value === current ? ' selected' : ''}`;
-    item.setAttribute('role', 'option');
-    item.innerHTML = `
-      <div class="item-content">
-        <div class="item-title">${opt.label}</div>
-        <div class="item-desc">${opt.desc}</div>
-      </div>
-      <svg class="item-check"><use href="#i-check"/></svg>
-    `;
-    item.addEventListener('click', (e) => {
-      e.stopPropagation();
-      selectedEffort = opt.value;
-      writePref('bluechat_effort', opt.value);
-      renderEffortOptions();
-      updateModelTrigger();
-      closeAllDropdowns();
-    });
-    list.appendChild(item);
-  });
-  const currentLabel = document.getElementById('effort-current-label');
-  if (currentLabel) currentLabel.textContent = effortLabel(current);
-}
 
 function setOutputStyle(value) {
   selectedOutputStyle = OUTPUT_STYLE_LABELS[value] ? value : 'default';
@@ -5228,7 +5021,6 @@ function setupShell() {
   syncEmptyState();
   updateGreeting();
   updateUserIdentity();
-  renderEffortOptions();
   setOutputStyle(selectedOutputStyle);
   applyTheme(readPref('bluechat_theme', 'light'), { persist: false });
   darkSchemeQuery.addEventListener('change', () => {
@@ -5383,9 +5175,6 @@ function setupShell() {
     });
   });
 
-  // Submenú de esfuerzo
-  const effortSubmenu = document.getElementById('effort-submenu');
-  if (effortSubmenu) bindSubmenu(effortSubmenu);
 
   // Modal Personalizar
   document.getElementById('btn-close-personalize')?.addEventListener('click', () => closePersonalizeModal());
@@ -5427,7 +5216,7 @@ function applyCurrentUser(user) {
   // Lo que solo puede tocar el admin: usuarios, catálogo de modelos y reinicio del gasto
   const usersBtn = document.getElementById('btn-user-admin');
   if (usersBtn) usersBtn.hidden = !admin;
-  for (const id of ['btn-nav-add-model', 'btn-open-add-model', 'btn-reset-usage']) {
+  for (const id of ['btn-nav-add-model', 'btn-reset-usage']) {
     const el = document.getElementById(id);
     if (el) el.style.display = admin ? '' : 'none';
   }
@@ -5522,8 +5311,10 @@ function settlePermissionCard(id, allowed) {
 }
 
 function markToolCardWaiting(toolUseId, waiting) {
-  const card = toolUseId ? currentToolCards.get(toolUseId) : null;
-  if (card) card.classList.toggle('is-waiting', waiting);
+  const step = toolUseId ? currentToolCards.get(toolUseId) : null;
+  if (!step) return;
+  step.classList.toggle('is-waiting', waiting);
+  traceRefresh(step.closest('.work-trace'));
 }
 
 // --- Gestión de usuarios (admin) ----------------------------------------------

@@ -1822,6 +1822,10 @@ function friendlyStep(tool, input) {
     case 'Task':
     case 'Agent': return 'Repartiendo el trabajo';
     case 'TodoWrite': return 'Organizando los pasos';
+    case 'ToolSearch': return 'Preparando herramientas';
+    case 'Skill': return 'Usando una habilidad';
+    case 'ExitPlanMode': return 'Proponiendo un plan';
+    case 'AskUserQuestion': return 'Preguntándote algo';
     case 'Bash': {
       const c = String(i.command || '').toLowerCase();
       if (/\b(pip|npm|apt|venv|install)\b/.test(c)) return 'Preparando herramientas';
@@ -1830,7 +1834,26 @@ function friendlyStep(tool, input) {
       if (/\b(python3?|node)\b/.test(c)) return 'Ejecutando un script';
       return 'Trabajando';
     }
-    default: return 'Trabajando';
+    default: {
+      const t = String(tool || '');
+      // Herramientas MCP (mcp__servidor__accion), delegación y web: verbo propio según la acción
+      if (/^mcp__/i.test(t)) {
+        const parts = t.split('__');
+        const server = (parts[1] || '').replace(/^plugin_[^_]+_/, '').replace(/[_-]+/g, ' ').trim();
+        const act = (parts.slice(2).join('_') || '').toLowerCase();
+        const where = server ? ` en ${server}` : '';
+        if (/search|query|find|list|lookup/.test(act)) return `Buscando${where}`;
+        if (/fetch|read|get|open|navigate|snapshot|screenshot/.test(act)) return `Consultando${where}`;
+        if (/create|write|send|post|publish|update|edit|set|upload/.test(act)) return `Enviando datos${where}`;
+        if (/delete|remove|cancel/.test(act)) return `Borrando${where}`;
+        if (/delegate|task|agent|thread/.test(act)) return 'Delegando una tarea';
+        return server ? `Usando ${server}` : 'Usando una herramienta';
+      }
+      if (/delegat|subagent|spawn|agent/i.test(t)) return 'Delegando una tarea';
+      if (/web|browser|fetch|http|url/i.test(t)) return 'Consultando la web';
+      if (/search|grep|find/i.test(t)) return 'Buscando';
+      return 'Trabajando';
+    }
   }
 }
 
@@ -1856,6 +1879,8 @@ function buildWorkTrace() {
       <span class="wt-ind" aria-hidden="true"></span>
       <span class="wt-label">Pensando…</span>
       <span class="wt-count"></span>
+      <span class="wt-timer" hidden></span>
+      <span class="wt-live sr-only" aria-live="polite"></span>
       <svg class="wt-chevron" aria-hidden="true"><use href="#i-chevron-down"/></svg>
     </summary>
     <div class="wt-body">
@@ -1866,6 +1891,21 @@ function buildWorkTrace() {
       <ol class="wt-steps"></ol>
     </div>`;
   return el;
+}
+
+// Solo los cambios de fase se anuncian (no cada paso ni cada segundo)
+function traceAnnounce(trace, text) {
+  const live = trace?.querySelector('.wt-live');
+  if (live && live.textContent !== text) live.textContent = text;
+}
+
+// Temporizador en vivo a la derecha del resumen mientras trabaja
+function traceStartTimer(trace, start) {
+  const el = trace.querySelector('.wt-timer');
+  el.hidden = false;
+  const tick = () => { el.textContent = formatTraceSecs(Math.floor((Date.now() - start) / 1000)); };
+  tick();
+  trace._timer = setInterval(() => { if (!trace.isConnected) clearInterval(trace._timer); else tick(); }, 1000);
 }
 
 function pluralSteps(n) {
@@ -1899,7 +1939,9 @@ function traceRefresh(trace) {
   const last = steps[steps.length - 1];
   trace.querySelector('.wt-label').textContent = last ? last.dataset.label : 'Pensando…';
   trace.querySelector('.wt-count').textContent = steps.length ? `· ${pluralSteps(steps.length)}` : '';
-  trace.classList.toggle('has-waiting', !!trace.querySelector('.wt-step.is-waiting'));
+  const waiting = !!trace.querySelector('.wt-step.is-waiting');
+  trace.classList.toggle('has-waiting', waiting);
+  if (trace.classList.contains('is-running')) traceAnnounce(trace, waiting ? 'Esperando permiso' : 'Trabajando');
 }
 
 function traceSetThinking(trace, text) {
@@ -1912,6 +1954,8 @@ function traceSetThinking(trace, text) {
 // Cerrar el rastro: se pliega y resume "Hecho · N pasos · Xs". Sin pasos ni razonamiento, desaparece.
 function traceFinish(trace, status = 'done', durationMs = 0) {
   if (!trace) return;
+  clearInterval(trace._timer);
+  trace.querySelector('.wt-timer').hidden = true;
   trace.querySelectorAll('.wt-step.is-running, .wt-step.is-waiting').forEach(li => setStepStatus(li, 'done'));
   const n = trace.querySelectorAll('.wt-step').length;
   const hasThinking = !trace.querySelector('.wt-thinking').hidden;
@@ -1921,9 +1965,14 @@ function traceFinish(trace, status = 'done', durationMs = 0) {
   trace.open = false;
   const secs = durationMs > 0 ? Math.max(1, Math.round(durationMs / 1000)) : 0;
   const head = { done: 'Hecho', error: 'Error', canceled: 'Detenido' }[status] || 'Hecho';
+  // Acabó bien pero algún paso falló: se cuenta como aviso en ámbar
+  const errs = status === 'done' ? trace.querySelectorAll('.wt-step.is-error').length : 0;
+  trace.classList.toggle('has-error', errs > 0);
   const parts = [n ? pluralSteps(n) : 'Razonamiento', secs ? formatTraceSecs(secs) : ''].filter(Boolean);
   trace.querySelector('.wt-label').textContent = head;
-  trace.querySelector('.wt-count').textContent = `· ${parts.join(' · ')}`;
+  trace.querySelector('.wt-count').innerHTML = `· ${escapeHtml(parts.join(' · '))}` +
+    (errs ? ` · <span class="wt-warn">${errs} ${errs === 1 ? 'aviso' : 'avisos'}</span>` : '');
+  traceAnnounce(trace, head);
 }
 
 function assistantRowHtml(bodyHtml = '') {
@@ -1948,6 +1997,8 @@ function startStreamingAssistant() {
   currentTrace = buildWorkTrace();
   currentTrace.classList.add('is-running');
   currentTraceStart = Date.now();
+  traceStartTimer(currentTrace, currentTraceStart);
+  traceAnnounce(currentTrace, 'Trabajando');
   row.querySelector('.msg-bubble').prepend(currentTrace);
 
   messagesContainer.appendChild(row);
@@ -2898,8 +2949,8 @@ function handleWsMessage(data) {
       finishToolCards('error');
       if (currentTextElement) {
         currentTextElement.style.display = '';
-        currentTextElement.innerHTML += `<div style="color:var(--danger-red); margin-top:8px; display:flex; align-items:center; gap:6px;">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;">
+        currentTextElement.innerHTML += `<div class="task-error" role="alert">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="10"></circle>
             <line x1="15" y1="9" x2="9" y2="15"></line>
             <line x1="9" y1="9" x2="15" y2="15"></line>

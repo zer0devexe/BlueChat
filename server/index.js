@@ -45,7 +45,7 @@ import { createProject, projectToolHint, isProjectEdit } from './projectCreator.
 import { listProjects, createUserProject, updateProject, removeProject, registerProject } from './projectsStore.js';
 import { listLibrary } from './library.js';
 import { previewFile, pdfPageImage } from './filePreview.js';
-import { listTools, installTool, uninstallTool, setToolsNotifier, TOOL_IDS, toolAvailable, toolLabel } from './toolsManager.js';
+import { listTools, installTool, uninstallTool, setToolsNotifier, TOOL_IDS, toolAvailable, toolLabel, startToolsAutoUpdate, toolsAutoUpdateEnabled } from './toolsManager.js';
 
 import {
   getClaudeAuthStatus,
@@ -81,7 +81,7 @@ import {
 } from './modelsManager.js';
 
 import { refreshPricing, getPricingInfo } from './pricingManager.js';
-import { PROVIDERS, providerOf, getGeminiBackend, refreshAgyAuth, refreshAgyCatalog, getProviderModels, getProvidersStatus, invalidateProvidersStatus, executeWithProvider, setGeminiBackend, waitForCodexCatalog, onCodexCatalogUpdated } from './providers.js';
+import { PROVIDERS, providerOf, getGeminiBackend, refreshAgyAuth, refreshAgyCatalog, getProviderModels, getProvidersStatus, invalidateProvidersStatus, executeWithProvider, setGeminiBackend, waitForCodexCatalog, onCodexCatalogUpdated, refreshProviderCatalogs } from './providers.js';
 import { codexReconnectRequired, ensureCodexAuth, onCodexReconnectChanged, startCodexAuthChecks } from './codexAuth.js';
 import {
   getGeminiAuthState,
@@ -347,7 +347,13 @@ function pushIfAway(username, payload) {
 // Progreso de la instalación de herramientas: a todos (las cuentas dependen de ellas)
 setToolsNotifier((data) => {
   // Con una herramienta nueva cambian los motores disponibles (p. ej. Gemini con Antigravity)
-  if (data.status === 'done' || data.status === 'removed') invalidateProvidersStatus();
+  if (data.status === 'done' || data.status === 'removed') {
+    invalidateProvidersStatus();
+    // Una versión nueva de Codex o Gemini CLI puede traer modelos nuevos: catálogos al momento
+    refreshProviderCatalogs()
+      .then(broadcastModelsUpdated)
+      .catch(err => console.warn(`[modelos] No se pudieron recargar los catálogos: ${err.message}`));
+  }
   broadcast(data);
 });
 
@@ -616,7 +622,7 @@ app.get('/api/status', requireAuth, async (req, res) => {
 // Herramientas de IA opcionales (Claude Code, Codex, Gemini CLI, Antigravity): se instalan desde Ajustes
 app.get('/api/tools', requireAuth, (req, res) => {
   const canManage = req.user.role === 'admin';
-  res.json({ tools: listTools({ includeLoginCommands: canManage }), canManage });
+  res.json({ tools: listTools({ includeLoginCommands: canManage }), canManage, autoUpdate: toolsAutoUpdateEnabled() });
 });
 
 app.post('/api/tools/:id/install', requireAuth, requireAdmin, (req, res) => {
@@ -657,9 +663,11 @@ function catalog(claudeModels) {
   return [...withPricing(claudeModels), ...getProviderModels()];
 }
 
-onCodexCatalogUpdated(() => {
+function broadcastModelsUpdated() {
   broadcast({ type: 'models_updated', models: catalog(getAvailableModels()), defaultModel: getDefaultModelId() });
-});
+}
+
+onCodexCatalogUpdated(broadcastModelsUpdated);
 
 onCodexReconnectChanged(reconnectRequired => {
   broadcast({ type: 'codex_auth_changed', reconnectRequired });
@@ -1723,6 +1731,8 @@ server.listen(PORT, HOST, () => {
   startClaudeAuthKeeper();
   startCodexAuthChecks();
   startGeminiAuthMonitor();
+  // Codex, Gemini CLI y Claude Code instalados desde la app: al día con npm (BLUECHAT_TOOLS_AUTO_UPDATE=0 lo desactiva)
+  startToolsAutoUpdate();
 
   const ips = getLocalIps();
   const primaryIp = ips.length > 0 ? ips[0].address : 'localhost';

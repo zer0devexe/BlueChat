@@ -3272,7 +3272,7 @@ async function loadServerTools({ refresh = false } = {}) {
 
     const response = await authFetch('/api/tools');
     if (!response.ok) throw new Error();
-    const { tools } = await response.json();
+    const { tools, autoUpdate } = await response.json();
     list.replaceChildren(...tools.map(tool => {
       const item = document.createElement('li');
       const label = document.createElement('strong');
@@ -3280,7 +3280,10 @@ async function loadServerTools({ refresh = false } = {}) {
       const action = document.createElement('button');
       action.type = 'button';
       action.className = 'btn-text';
-      action.textContent = tool.installing ? 'Instalando…' : tool.installed ? 'Actualizar' : 'Instalar';
+      action.textContent = tool.installing ? 'Instalando…'
+        : tool.latestVersion ? `Actualizar a ${tool.latestVersion}`
+        : tool.installed ? 'Actualizar' : 'Instalar';
+      if (tool.source === 'app' && autoUpdate) action.title = 'Se actualiza sola cuando sale una versión nueva';
       action.disabled = tool.installing;
       item.append(label, ' ', action);
       if (tool.loginCommand) {

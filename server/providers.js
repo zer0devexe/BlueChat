@@ -123,6 +123,7 @@ const GEMINI_TIER_DESC = {
 };
 let geminiCatalog = null;
 let geminiCatalogAt = 0;
+let geminiCatalogRefresh = null;
 
 function geminiBundleDir() {
   const pkg = geminiPackageDir();
@@ -170,11 +171,12 @@ async function fetchGeminiApiCatalog() {
 }
 
 function refreshGeminiCatalog() {
+  if (geminiCatalogRefresh) return geminiCatalogRefresh;
   if (Date.now() - geminiCatalogAt < GEMINI_REFRESH_MS) return;
   geminiCatalogAt = Date.now();
   const fromCli = readGeminiCliCatalog();
   if (fromCli.length) geminiCatalog = fromCli;
-  fetchGeminiApiCatalog()
+  geminiCatalogRefresh = fetchGeminiApiCatalog()
     .then(fromApi => {
       if (!fromApi.length) return;
       const known = new Set((geminiCatalog || []).map(m => m.id));
@@ -182,7 +184,9 @@ function refreshGeminiCatalog() {
     })
     .catch(() => {
       // se queda el catálogo del CLI
-    });
+    })
+    .finally(() => { geminiCatalogRefresh = null; });
+  return geminiCatalogRefresh;
 }
 
 /** gemini-3.1-pro-preview -> { version: 3.1, name: 'Gemini 3.1 Pro' } */
@@ -260,6 +264,19 @@ function geminiModels() {
     effortLevels: [],
     ...(i === 0 ? { providerDefault: true } : {})
   }));
+}
+
+/**
+ * Vuelve a leer ya los catálogos de Codex, Gemini CLI y Antigravity, sin esperar a que caduque la caché
+ * (tras actualizar una herramienta o al sincronizar a mano). Si había una lectura en curso, se espera y se
+ * repite, porque pudo empezar con el ejecutable anterior.
+ */
+export async function refreshProviderCatalogs() {
+  await Promise.all([codexRefresh, geminiCatalogRefresh, agyCatalogRefresh].map(p => p && p.catch(() => {})));
+  codexCatalogAt = 0;
+  geminiCatalogAt = 0;
+  agyCatalogAt = 0;
+  await Promise.all([refreshCodexCatalog(), refreshGeminiCatalog(), refreshAgyCatalog()]);
 }
 
 /**

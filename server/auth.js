@@ -152,6 +152,7 @@ function publicUser(username) {
     mustChangePassword: !!u.mustChangePassword,
     // Todos los usuarios que no son el admin trabajan aislados en su carpeta
     sandboxed: true,
+    allowAllModels: !!u.allowAllModels,
     roots: [sandboxDirFor(username)],
     allowedModes: [...EXECUTION_MODES],
     monthlyLimitUSD: null,
@@ -228,7 +229,7 @@ export function createUser({ username, password, roots, allowedModes, monthlyLim
   return publicUser(name);
 }
 
-export function updateUser(username, { password, roots, allowedModes, monthlyLimitUSD }) {
+export function updateUser(username, { password, roots, allowedModes, monthlyLimitUSD, allowAllModels }) {
   const u = users[username];
   if (!u) throw new Error(isAdminName(username) ? 'El administrador se configura desde el .env' : 'Usuario no encontrado');
 
@@ -236,6 +237,7 @@ export function updateUser(username, { password, roots, allowedModes, monthlyLim
   if (roots !== undefined) next.roots = normalizeRoots(roots);
   if (allowedModes !== undefined) next.allowedModes = normalizeModes(allowedModes);
   if (monthlyLimitUSD !== undefined) next.monthlyLimitUSD = normalizeLimit(monthlyLimitUSD);
+  if (allowAllModels !== undefined) next.allowAllModels = !!allowAllModels;
   const resetPassword = password !== undefined && password !== null && password !== '';
   if (resetPassword) {
     next.password = hashPassword(validateNewPassword(password));

@@ -2067,13 +2067,8 @@ kbd {
   left: 0;
 }
 
-#menu-model-options,
 #menu-mode-options {
   right: 0;
-}
-
-.model-menu {
-  width: 310px;
 }
 
 .mode-menu {
@@ -2533,8 +2528,7 @@ kbd {
   color: var(--danger);
 }
 
-.menu-row,
-.dropdown-action-btn {
+.menu-row {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -2549,14 +2543,12 @@ kbd {
   transition: background-color 0.1s ease, color 0.1s ease;
 }
 
-.menu-row:hover,
-.dropdown-action-btn:hover {
+.menu-row:hover {
   background: var(--hover);
   color: var(--text);
 }
 
-.menu-row svg,
-.dropdown-action-btn svg {
+.menu-row svg {
   width: 17px;
   height: 17px;
   color: var(--muted);
@@ -2568,11 +2560,6 @@ kbd {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.dropdown-action-btn {
-  font-size: 0.84rem;
-  color: var(--muted);
 }
 
 .menu-row-static {
@@ -2650,126 +2637,11 @@ kbd {
   text-align: left;
 }
 
-/* Submenús laterales (Esfuerzo y Más modelos) */
-.submenu {
-  position: relative;
-}
-
-.submenu-trigger {
-  font-size: 0.92rem;
-  color: var(--text);
-}
-
-.submenu-label {
-  flex: 1;
-}
-
-.submenu-value {
-  font-size: 0.86rem;
-  color: var(--muted);
-}
-
-.submenu-chevron {
-  width: 15px;
-  height: 15px;
-  color: var(--muted);
-  transition: transform 0.15s ease;
-}
-
-.submenu.open > .submenu-trigger {
-  background: var(--hover);
-}
-
-.submenu.has-selected .submenu-label::after {
-  content: '•';
-  margin-left: 6px;
-  color: var(--accent);
-}
-
-.submenu-flyout {
-  position: absolute;
-  top: -6px;
-  right: calc(100% + 10px);
-  min-width: 210px;
-  max-height: min(60vh, 440px);
-  overflow-x: hidden;
-  overflow-y: auto;
-  scrollbar-width: none;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  padding: 6px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  box-shadow: var(--shadow-lg);
-  opacity: 0;
-  pointer-events: none;
-  transform: translateX(4px);
-  transition: opacity 0.12s ease, transform 0.12s ease;
-}
-
-.submenu-flyout::-webkit-scrollbar {
-  display: none;
-}
-
-/* Puente invisible entre el menú y el submenú (en el propio submenú, fuera del área con scroll)
-   para que el ratón pueda cruzar el hueco sin que se cierre */
-.submenu.open::before {
-  content: '';
-  position: absolute;
-  top: -40px;
-  bottom: -40px;
-  right: 100%;
-  width: 14px;
-}
-
-.submenu.open > .submenu-flyout {
-  opacity: 1;
-  pointer-events: auto;
-  transform: none;
-}
-
-.submenu-flyout.flyout-up {
-  top: auto;
-  bottom: -6px;
-}
-
-.effort-submenu .submenu-flyout {
-  min-width: 260px;
-}
-
-/* Menú más alto que la pantalla: scroll. Y si además no caben los submenús al lado,
-   se integran debajo de su opción (lo decide el JS al abrir) */
+/* Menú más alto que la pantalla: scroll (lo decide el JS al abrir) */
 .dropdown-menu.menu-scroll {
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-}
-
-.dropdown-menu.submenus-inline .submenu-flyout {
-  position: static;
-  display: none;
-  min-width: 0;
-  max-height: none;
-  margin: 1px 0 2px 10px;
-  padding: 0;
-  background: none;
-  border: none;
-  box-shadow: none;
-  transform: none;
-}
-
-.dropdown-menu.submenus-inline .submenu.open::before {
-  display: none;
-}
-
-.dropdown-menu.submenus-inline .submenu.open > .submenu-flyout {
-  display: flex;
-}
-
-.dropdown-menu.submenus-inline .submenu.open .submenu-chevron {
-  transform: rotate(90deg);
 }
 
 /* Corrección de dirección cuando no cabe (lo decide el JS al abrir) */
@@ -2783,14 +2655,6 @@ kbd {
   bottom: auto;
   top: calc(100% + 8px);
   transform-origin: top center;
-}
-
-.model-option-compact {
-  padding: 7px 10px;
-}
-
-.model-option-compact .item-title {
-  font-size: 0.9rem;
 }
 
 /* Comandos con "/" */
@@ -3592,36 +3456,8 @@ kbd {
     max-width: calc(100vw - 24px);
   }
 
-  .model-menu,
   .mode-menu {
     width: min(310px, calc(100vw - 24px));
-  }
-
-  /* En móvil los submenús se despliegan debajo en lugar de al lado */
-  .submenu-flyout,
-  .main-app-empty .submenu-flyout {
-    position: static;
-    display: none;
-    min-width: 0;
-    max-height: none;
-    margin: 1px 0 2px 10px;
-    padding: 0;
-    background: none;
-    border: none;
-    box-shadow: none;
-    transform: none;
-  }
-
-  .submenu.open::before {
-    display: none;
-  }
-
-  .submenu.open > .submenu-flyout {
-    display: flex;
-  }
-
-  .submenu.open .submenu-chevron {
-    transform: rotate(90deg);
   }
 
   .composer-toolbar .model-selector-btn,
@@ -3960,51 +3796,6 @@ kbd {
   border-color: color-mix(in srgb, var(--danger) 50%, var(--border));
 }
 
-/* Submenús de ChatGPT y Gemini en el selector de modelo */
-.provider-models.has-selected > .submenu-trigger .submenu-label {
-  color: var(--accent);
-  font-weight: 500;
-}
-
-.provider-off {
-  margin-left: 6px;
-  font-size: 0.72rem;
-  color: var(--subtle);
-}
-
-/* Antigravity / Gemini CLI dentro del submenú de Gemini */
-.gemini-backend-switch {
-  display: flex;
-  gap: 2px;
-  margin: 4px 6px 6px;
-  padding: 2px;
-  border-radius: 8px;
-  background: var(--surface-2);
-}
-
-.gemini-backend-option {
-  flex: 1;
-  padding: 5px 8px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
-  font-size: 0.78rem;
-  cursor: pointer;
-}
-
-.gemini-backend-option:hover {
-  color: var(--text);
-}
-
-.gemini-backend-option.active {
-  background: var(--surface);
-  color: var(--text);
-  font-weight: 500;
-  box-shadow: var(--shadow-sm);
-}
-
 /* Imágenes que Claude muestra dentro del chat */
 .text-body img.chat-image {
   display: block;
@@ -4021,7 +3812,7 @@ kbd {
 /* ==========================================================================
    Selector de modelos (proveedores · lista · razonamiento)
    ========================================================================== */
-.mp2-layer { position: fixed; inset: 0; z-index: 400; }
+.mp2-layer { position: fixed; inset: 0; z-index: 1000; }
 .mp2 {
   position: fixed;
   display: grid;
@@ -4172,6 +3963,7 @@ kbd {
     top: auto;
     width: 100%;
     height: min(78vh, 620px);
+    height: min(78dvh, 620px);
     border-radius: 18px 18px 0 0;
     border-bottom: none;
     grid-template-columns: minmax(0, 1fr);
@@ -4692,7 +4484,6 @@ kbd {
 /* Desplegables y selector con sombra más profunda y bordes suaves */
 .dropdown-menu,
 .mp2 {
-  border-radius: 16px;
   box-shadow: 0 2px 6px rgb(9 9 11 / .06), 0 24px 60px -20px rgb(6 26 58 / .35);
 }
 
@@ -4700,16 +4491,21 @@ kbd {
   display: none !important;
 }
 
-.mp2 {
-  grid-template-columns: 52px minmax(0, 1fr) 196px;
-  width: min(660px, calc(100vw - 16px));
-  height: min(480px, calc(100vh - 16px));
-}
+/* Solo escritorio: en móvil manda la hoja inferior de una columna */
+@media (min-width: 769px) {
+  .dropdown-menu, .mp2 { border-radius: 16px; }
 
-.mp2-eff {
-  min-height: 30px;
-  padding: 5px 9px;
-  font-size: 0.84rem;
+  .mp2 {
+    grid-template-columns: 52px minmax(0, 1fr) 196px;
+    width: min(660px, calc(100vw - 16px));
+    height: min(480px, calc(100vh - 16px));
+  }
+
+  .mp2-eff {
+    min-height: 30px;
+    padding: 5px 9px;
+    font-size: 0.84rem;
+  }
 }
 
 .mp2-eff.on {

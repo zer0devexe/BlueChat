@@ -4084,7 +4084,12 @@ function openModelPicker() {
     }).join('') + '</div></div>');
   };
 
-  const draw = () => { drawRail(); drawEngine(); drawList(); drawEffort(); drawMode(); place(); };
+  // En móvil las filas Razonamiento/Modo se desplazan: el chip activo siempre a la vista
+  const showActiveChips = () => effort.querySelectorAll('.mp2-opts').forEach(o => {
+    const on = o.querySelector('.on');
+    if (on) o.scrollLeft = Math.max(0, on.offsetLeft - o.offsetLeft - 8);
+  });
+  const draw = () => { drawRail(); drawEngine(); drawList(); drawEffort(); drawMode(); place(); showActiveChips(); };
 
   const place = () => {
     if (mobileQuery.matches) { panel.style.left = panel.style.top = ''; return; }
@@ -4104,8 +4109,8 @@ function openModelPicker() {
     if (!t) return;
     if (t.dataset.tab) { tab = t.dataset.tab; writePref(MP_TAB_KEY, tab); search.value = ''; active = -1; draw(); if (!mobileQuery.matches) search.focus(); }
     else if (t.dataset.fav) { mpToggleFavorite(t.dataset.fav); drawList(); }
-    else if (t.dataset.effort) { selectedEffort = t.dataset.effort; writePref('bluechat_effort', selectedEffort); updateModelTrigger(); drawEffort(); drawMode(); }
-    else if (t.dataset.mode) { setPermissionMode(t.dataset.mode, null, EXECUTION_MODES[t.dataset.mode]?.label); drawEffort(); drawMode(); }
+    else if (t.dataset.effort) { selectedEffort = t.dataset.effort; writePref('bluechat_effort', selectedEffort); updateModelTrigger(); drawEffort(); drawMode(); showActiveChips(); }
+    else if (t.dataset.mode) { setPermissionMode(t.dataset.mode, null, EXECUTION_MODES[t.dataset.mode]?.label); drawEffort(); drawMode(); showActiveChips(); }
     else if (t.dataset.backend) { if (providersStatus.gemini?.backend !== t.dataset.backend) { await setGeminiBackend(t.dataset.backend); draw(); } }
     else if (t.dataset.act === 'done') closeModelPicker();
     else if (t.dataset.act === 'add') { closeModelPicker(); openCustomModelModal(); }

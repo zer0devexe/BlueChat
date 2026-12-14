@@ -1634,7 +1634,7 @@ kbd {
 }
 
 .work-trace.has-error .wt-ind { background: var(--warning); }
-.wt-warn { color: var(--warning); }
+.wt-warn { color: color-mix(in srgb, var(--warning) 65%, var(--text)); }
 
 .task-error {
   display: flex;

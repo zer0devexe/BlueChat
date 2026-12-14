@@ -2116,14 +2116,6 @@ kbd {
   left: 0;
 }
 
-#menu-mode-options {
-  right: 0;
-}
-
-.mode-menu {
-  width: 300px;
-}
-
 .output-menu,
 .project-menu {
   width: 290px;
@@ -3437,10 +3429,6 @@ kbd {
 
   .dropdown-menu {
     max-width: calc(100vw - 24px);
-  }
-
-  .mode-menu {
-    width: min(310px, calc(100vw - 24px));
   }
 
 

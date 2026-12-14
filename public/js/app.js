@@ -3874,9 +3874,6 @@ function initModelAndMode() {
 function applyAllowedModes() {
   const allowed = currentUser?.allowedModes;
   if (!Array.isArray(allowed) || allowed.length === 0) return;
-  document.querySelectorAll('.mode-option').forEach(opt => {
-    opt.hidden = !allowed.includes(opt.getAttribute('data-value'));
-  });
   const current = permissionMode ? permissionMode.value : null;
   if (!allowed.includes(current)) {
     const fallback = allowed[0];
@@ -3890,12 +3887,6 @@ function setPermissionMode(modeValue, modeIcon, modeLabel) {
   const info = EXECUTION_MODES[modeValue] || { icon: modeIcon || '', label: modeLabel || modeValue };
   if (currentModeIcon) currentModeIcon.innerHTML = info.icon;
   if (currentModeLabel) currentModeLabel.textContent = info.label;
-
-  document.querySelectorAll('.mode-option').forEach(opt => {
-    const isMatch = opt.getAttribute('data-value') === modeValue;
-    opt.classList.toggle('selected', isMatch);
-    opt.setAttribute('aria-selected', isMatch ? 'true' : 'false');
-  });
 }
 
 function closeAllDropdowns() {

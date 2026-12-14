@@ -6516,3 +6516,36 @@ img.server-dot-betachat { background: #0b1220; filter: hue-rotate(60deg) saturat
   .composer .btn-stop-task { width: 44px; height: 44px; }
   .composer .btn-stop-task { border-radius: 10px; }
 }
+
+/* Aviso: la sesión de la cuenta de Claude del servidor caducó y no se pudo renovar sola */
+.claude-auth-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 8px 16px 0;
+  padding: 10px 8px 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--warning) 12%, var(--bg));
+  color: var(--text-2);
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+.claude-auth-banner[hidden] {
+  display: none;
+}
+.claude-auth-banner > svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  color: var(--warning);
+}
+.claude-auth-banner-text {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.claude-auth-banner .icon-btn svg {
+  transform: rotate(45deg);
+}

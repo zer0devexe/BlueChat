@@ -729,6 +729,7 @@ async function loadInitialStatus() {
       appMode = data.appMode;
       updateModeUI();
     }
+    if (data.auth) applyClaudeAuthNotice(data.auth.renewal || null);
     if (data.currentWorkspace) {
       updateWorkspaceUI(data.currentWorkspace);
     }
@@ -2927,6 +2928,10 @@ function handleWsMessage(data) {
       }
       break;
     }
+
+    case 'claude_auth':
+      applyClaudeAuthNotice(data.notice || null);
+      break;
 
     case 'plan_limits':
       if (!clientApiKey && data.limits) {
@@ -5349,6 +5354,29 @@ function setupShell() {
       closeUsersModal();
     }
   });
+}
+
+// --- Sesión de la cuenta de Claude del servidor -------------------------------
+// El servidor la renueva solo; este aviso sale únicamente si no ha podido (hay que volver a iniciar sesión)
+let claudeAuthNoticeHiddenAt = 0;
+
+function applyClaudeAuthNotice(notice) {
+  const banner = document.getElementById('claude-auth-banner');
+  const text = document.getElementById('claude-auth-banner-text');
+  if (!banner || !text) return;
+  if (!notice || appMode === 'Client' || (notice.at && notice.at === claudeAuthNoticeHiddenAt)) {
+    banner.hidden = true;
+    return;
+  }
+  text.textContent = isAdminUser()
+    ? notice.message
+    : 'La cuenta de Claude del servidor necesita que un administrador vuelva a iniciar sesión. Mientras tanto, los modelos de Claude no responderán.';
+  banner.hidden = false;
+  const close = document.getElementById('btn-claude-auth-banner-close');
+  if (close) close.onclick = () => {
+    claudeAuthNoticeHiddenAt = notice.at || 0;
+    banner.hidden = true;
+  };
 }
 
 // --- Usuario actual (rol y permisos) -------------------------------------------

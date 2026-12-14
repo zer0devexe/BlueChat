@@ -56,6 +56,7 @@ import {
   deleteClaudeTranscript,
   reviewKey
 } from './claudeRunner.js';
+import { startClaudeAuthKeeper, getClaudeAuthNotice, onClaudeAuthChange } from './claudeAuthKeeper.js';
 
 import {
   getOrchestrationConfig,
@@ -338,6 +339,9 @@ setToolsNotifier((data) => {
   broadcast(data);
 });
 
+// Sesión de la cuenta de Claude del servidor: aviso a todos cuando no se puede renovar y cuando se arregla
+onClaudeAuthChange((notice) => broadcast({ type: 'claude_auth', notice }));
+
 setPermissionNotifier((username, data) => {
   sendToUser(username, data);
   if (data.type === 'permission_request' && data.request) {
@@ -568,10 +572,12 @@ app.get('/api/status', requireAuth, async (req, res) => {
   const clientKey = req.headers['x-claude-api-key'] || req.query.apiKey || null;
   const appMode = getAppMode();
   const auth = getClaudeAuthStatus(clientKey);
+  // Aviso si la sesión de la cuenta de Claude del servidor caducó y no se pudo renovar sola
+  const renewal = getClaudeAuthNotice();
   res.json({
     status: 'ok',
     appMode,
-    auth,
+    auth: renewal ? { ...auth, renewal } : auth,
     user: userInfo(req.user),
     currentWorkspace: getCurrentWorkspace(req.user),
     isTaskActive: isTaskActive(req.user.username),
@@ -1589,6 +1595,8 @@ setInterval(() => runModelsSync(null, 'periódica'), MODELS_SYNC_INTERVAL_MS).un
 
 server.listen(PORT, HOST, () => {
   runModelsSync(null, 'arranque');
+  // Renueva la sesión OAuth de Claude cuando caduca (sin esperar a que falle una tarea)
+  startClaudeAuthKeeper();
 
   const ips = getLocalIps();
   const primaryIp = ips.length > 0 ? ips[0].address : 'localhost';
@@ -1597,7 +1605,10 @@ server.listen(PORT, HOST, () => {
   let authSummary = 'Consultando...';
   try {
     const auth = getClaudeAuthStatus();
-    if (auth && auth.loggedIn) {
+    const renewal = getClaudeAuthNotice();
+    if (renewal) {
+      authSummary = `⚠️ Sesión caducada sin renovar (Ejecuta: pnpm auth:login)`;
+    } else if (auth && auth.loggedIn) {
       const plan = auth.subscriptionType ? auth.subscriptionType.toUpperCase() : 'PRO';
       authSummary = `✅ Conectada (${auth.email || 'Cuenta activa'} - Plan ${plan})`;
     } else {

@@ -382,6 +382,15 @@
         </div>
       </header>
 
+      <!-- La sesión de la cuenta de Claude del servidor caducó y no se pudo renovar sola -->
+      <div class="claude-auth-banner" id="claude-auth-banner" role="alert" hidden>
+        <svg aria-hidden="true"><use href="#i-key"/></svg>
+        <p class="claude-auth-banner-text" id="claude-auth-banner-text"></p>
+        <button type="button" class="icon-btn" id="btn-claude-auth-banner-close" title="Ocultar aviso" aria-label="Ocultar aviso">
+          <svg><use href="#i-plus"/></svg>
+        </button>
+      </div>
+
       <main class="chat-viewport" id="chat-viewport">
         <p class="project-access-note" id="project-access-note" hidden>Pide al administrador que te asigne un proyecto para empezar.</p>
         <div class="empty-state" id="empty-state">

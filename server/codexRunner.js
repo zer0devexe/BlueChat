@@ -2,17 +2,10 @@ import { spawn } from 'child_process';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
-import { toolBinary } from './toolsManager.js';
+import { ensureCodexAuth, getCodexBinary, markCodexReconnectRequired, readCodexAuth } from './codexAuth.js';
 import { activeProcesses, writeTempAttachments, removeTempDir, releaseProcess } from './claudeRunner.js';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-
-/**
- * Binario de Codex CLI (el del proyecto; si no está, el global)
- */
-export function getCodexBinary() {
-  return toolBinary('codex');
-}
 
 // Modos de la web -> sandbox de Codex (en `exec` no se puede preguntar, así que nunca pide aprobación)
 const SANDBOX_MODES = {
@@ -24,6 +17,10 @@ const SANDBOX_MODES = {
 };
 
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp)$/i;
+const UNAUTHORIZED = /\b(?:401\s+Unauthorized|(?:HTTP|status(?: code)?)\s*[:=]?\s*401)\b|\bUnauthorized\s*\(401\)/i;
+const AUTH_FAILURE = /not logged in|login required|invalid_grant|token[_ ](?:expired|revoked|reused|invalidated)|(?:access|refresh)[ _]token[^\n]{0,80}(?:expired|revoked|already used|could not be refreshed)/i;
+const isAuthError = message => UNAUTHORIZED.test(message) || AUTH_FAILURE.test(message);
+const RECONNECT_MESSAGE = 'Reconecta ChatGPT. El administrador debe volver a iniciar sesión desde Cuenta → Clave y modo.';
 
 /**
  * Ejecutar una tarea con Codex CLI (suscripción de ChatGPT). Emite los mismos eventos que el runner de Claude.
@@ -73,24 +70,89 @@ export function executeCodexTask({
   if (temp) args.push('--add-dir', temp.dir);
   images.forEach(img => args.push('-i', img));
   // El prompt va por stdin ('-'): sin límites de longitud ni problemas de comillas
-  if (sessionId) args.push('resume', sessionId, '-');
-  else args.push('-');
-
   const taskId = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const task = {
+    child: null,
+    get pid() { return this.child?.pid; },
+    kill(signal) { return this.child?.kill(signal); }
+  };
+  activeProcesses.set(owner, task);
   onEvent({ type: 'system_start', taskId, model: model || 'codex', workspace: targetDir, timestamp: Date.now() });
 
-  const isWin = process.platform === 'win32';
-  const bin = getCodexBinary();
-  const child = isWin
-    ? spawn('cmd.exe', ['/c', bin, ...args], { cwd: targetDir, env: process.env, stdio: ['pipe', 'pipe', 'pipe'] })
-    : spawn(bin, args, { cwd: targetDir, env: process.env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
-  activeProcesses.set(owner, child);
-  child.stdin.end(prompt);
+  let accumulatedText = '';
 
-  let capturedSessionId = sessionId || null;
+  const attempt = (resumeId, input, retry = false) => {
+    let firstDelta = true;
+    return runCodexAttempt({ args, targetDir, resumeId, input, retry, task, owner, onEvent: event => {
+      if (event.type === 'text_delta') {
+        if (firstDelta && accumulatedText) {
+          accumulatedText += '\n\n';
+          onEvent({ ...event, text: '\n\n' });
+        }
+        firstDelta = false;
+        accumulatedText += event.text;
+      }
+      onEvent(event);
+    } });
+  };
+
+  async function run() {
+    const initialAuth = await ensureCodexAuth();
+    if (activeProcesses.get(owner) !== task) return { message: 'Tarea cancelada' };
+    if (initialAuth === 'reconnect') return { message: RECONNECT_MESSAGE };
+
+    const attemptedAuth = readCodexAuth();
+    const first = await attempt(sessionId, prompt);
+    if (!first.authError || activeProcesses.get(owner) !== task) return first;
+
+    const refreshed = await ensureCodexAuth({ rejected: attemptedAuth });
+    if (activeProcesses.get(owner) !== task) return { ...first, message: 'Tarea cancelada' };
+    if (refreshed === 'unmanaged') return { ...first, message: 'La autenticación de Codex falló. Pide al administrador que compruebe su configuración.' };
+    if (refreshed === 'reconnect') return first;
+
+    console.info('[codex] Reintentando una vez la tarea tras renovar la sesión.');
+    // Si ya hubo trabajo, continuar el mismo turno desde su contexto para evitar repetir acciones.
+    const continuation = first.didWork && first.sessionId;
+    const retry = await attempt(
+      continuation || sessionId,
+      continuation ? 'Continúa la solicitud anterior desde el punto en que se interrumpió. Conserva el trabajo ya realizado y evita repetir acciones completadas.' : prompt,
+      true
+    );
+    if (retry.authError && activeProcesses.get(owner) === task) markCodexReconnectRequired();
+    return retry;
+  }
+
+  const finish = ({ authError, didWork, ...result }) => {
+    releaseProcess(owner, task);
+    removeTempDir(temp?.dir);
+    const details = { ...result, sessionId: result.sessionId || sessionId || null, text: accumulatedText };
+    if (result.success) {
+      onEvent({ type: 'result', result: accumulatedText, usage: result.result?.usage ?? null, sessionId: details.sessionId });
+      onDone(details);
+    } else {
+      onError({ success: false, ...details });
+    }
+  };
+  run().then(finish, err => finish({ message: err.message }));
+
+  return { taskId, sessionId: sessionId || null };
+}
+
+function runCodexAttempt({ args, targetDir, resumeId, input, retry, task, owner, onEvent }) {
+  const invocation = [...args, ...(resumeId ? ['resume', resumeId] : []), '-'];
+  const bin = getCodexBinary();
+  const spawnOptions = { cwd: targetDir, env: process.env, stdio: ['pipe', 'pipe', 'pipe'] };
+  const child = process.platform === 'win32'
+    ? spawn('cmd.exe', ['/c', bin, ...invocation], spawnOptions)
+    : spawn(bin, invocation, { ...spawnOptions, detached: true });
+
+  task.child = child;
+  let capturedSessionId = resumeId || null;
+  let didWork = false;
   let accumulatedText = '';
   let accumulatedStderr = '';
   let failure = null;
+  let authFailure = false;
   let usage = null;
   const textSent = new Map(); // id del mensaje -> texto ya enviado (por si llega en varias actualizaciones)
   const toolsSent = new Set();
@@ -105,6 +167,7 @@ export function executeCodexTask({
     const delta = full.slice((prev || '').length);
     textSent.set(item.id, full);
     if (!delta) return;
+    didWork = true;
     accumulatedText += delta;
     onEvent({ type: 'text_delta', text: delta, sessionId: capturedSessionId });
   };
@@ -142,20 +205,24 @@ export function executeCodexTask({
     }
     const tool = toolFor(item);
     if (!tool) return;
+    didWork = true;
+    const id = retry ? `retry-${item.id}` : item.id;
     if (!toolsSent.has(item.id)) {
       toolsSent.add(item.id);
-      onEvent({ type: 'tool_use', id: item.id, tool: tool.tool, input: tool.input, subagent: false, sessionId: capturedSessionId });
+      onEvent({ type: 'tool_use', id, tool: tool.tool, input: tool.input, subagent: false, sessionId: capturedSessionId });
     }
     if (phase === 'item.completed') {
       const isError = item.status === 'failed' || (item.exit_code != null && item.exit_code !== 0);
       const content = item.aggregated_output ?? item.result?.content?.map?.(c => c.text || '').join('\n') ?? item.error?.message ?? '';
-      onEvent({ type: 'tool_result', id: item.id, isError, content: String(content).slice(0, 2000), sessionId: capturedSessionId });
+      onEvent({ type: 'tool_result', id, isError, content: String(content).slice(0, 2000), sessionId: capturedSessionId });
     }
   };
 
   let buffer = '';
+  child.stdout.setEncoding('utf8');
   child.stdout.on('data', (data) => {
-    buffer += data.toString();
+    if (activeProcesses.get(owner) !== task) return;
+    buffer += data;
     const lines = buffer.split('\n');
     buffer = lines.pop();
     for (const raw of lines) {
@@ -169,10 +236,13 @@ export function executeCodexTask({
         handleItem(event.type, event.item);
       } else if (event.type === 'turn.completed') {
         usage = event.usage || null;
+        failure = null;
       } else if (event.type === 'turn.failed') {
         failure = event.error?.message || 'Codex no pudo completar la tarea';
+        authFailure ||= isAuthError(failure);
       } else if (event.type === 'error') {
         failure = event.message || 'Error de Codex';
+        authFailure ||= isAuthError(failure);
       }
     }
   });
@@ -182,33 +252,27 @@ export function executeCodexTask({
     if (str) accumulatedStderr += (accumulatedStderr ? '\n' : '') + str;
   });
 
-  child.on('close', (code) => {
-    releaseProcess(owner, child);
-    removeTempDir(temp?.dir);
-    if (code === 0 && !failure) {
-      onEvent({ type: 'result', result: accumulatedText, usage, sessionId: capturedSessionId });
-      onDone({ success: true, exitCode: code, sessionId: capturedSessionId, text: accumulatedText, result: usage ? { usage } : null });
-    } else {
-      onError({
-        success: false,
-        exitCode: code,
-        sessionId: capturedSessionId,
-        text: accumulatedText,
-        stderr: accumulatedStderr,
-        message: /401 Unauthorized|not logged in/i.test(`${failure} ${accumulatedStderr}`)
-          ? 'ChatGPT no está conectado en el servidor: inicia sesión con `codex login --device-auth`.'
-          : failure || lastLines(accumulatedStderr) || `Codex finalizó con código ${code}`
-      });
-    }
+  return new Promise(resolve => {
+    child.on('close', code => {
+      task.child = null;
+      const details = { exitCode: code, sessionId: capturedSessionId, didWork };
+      if (code === 0 && !failure) {
+        resolve({ ...details, success: true, result: usage ? { usage } : null });
+      } else if (authFailure || isAuthError(accumulatedStderr)) {
+        resolve({ ...details, authError: true, message: RECONNECT_MESSAGE });
+      } else {
+        resolve({
+          ...details,
+          stderr: accumulatedStderr,
+          message: failure || lastLines(accumulatedStderr) || `Codex finalizó con código ${code}`
+        });
+      }
+    });
+    child.on('error', err => resolve({ message: err.message }));
+    // Si falla al arrancar, el error de stdin puede llegar antes que el cierre del proceso.
+    child.stdin.on('error', () => {});
+    child.stdin.end(input);
   });
-
-  child.on('error', (err) => {
-    releaseProcess(owner, child);
-    removeTempDir(temp?.dir);
-    onError({ success: false, message: err.message });
-  });
-
-  return { taskId, sessionId: capturedSessionId };
 }
 
 // Las últimas líneas del log de error (Codex escribe mucho en stderr)

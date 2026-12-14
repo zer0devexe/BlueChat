@@ -3,8 +3,10 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { executeTask, EFFORT_LEVELS } from './claudeRunner.js';
-import { executeCodexTask, getCodexBinary } from './codexRunner.js';
+import { executeCodexTask } from './codexRunner.js';
+import { codexReconnectRequired, ensureCodexAuth, getCodexBinary } from './codexAuth.js';
 import { executeGeminiTask, getGeminiBinary } from './geminiRunner.js';
+import { getGeminiAuthState, onGeminiAuthChange } from './geminiAuth.js';
 import { geminiPackageDir } from './toolsManager.js';
 import { executeAgyTask, getAgyBinary, hasAgy, probeAgyAuth } from './agyRunner.js';
 import { readCodexCatalog } from './codexCatalog.js';
@@ -72,7 +74,11 @@ export function onCodexCatalogUpdated(listener) {
 function refreshCodexCatalog() {
   if (codexRefresh) return codexRefresh;
   if (Date.now() - codexCatalogAt < (codexCatalog ? CODEX_REFRESH_MS : 30000)) return Promise.resolve();
-  codexRefresh = readCodexCatalog(getCodexBinary()).then(list => {
+  codexRefresh = Promise.resolve(ensureCodexAuth()).then(auth => {
+    if (auth === 'reconnect') return null;
+    return readCodexCatalog(getCodexBinary());
+  }).then(list => {
+    if (!list) return;
     const changed = JSON.stringify(list) !== JSON.stringify(codexCatalog);
     codexCatalog = list;
     codexCatalogAt = Date.now();
@@ -116,7 +122,9 @@ const GEMINI_TIER_DESC = {
   'flash-lite': 'El más ligero y rápido'
 };
 let geminiCatalog = null;
+let geminiCliCatalog = null;
 let geminiCatalogAt = 0;
+let geminiCatalogRefresh = null;
 
 function geminiBundleDir() {
   const pkg = geminiPackageDir();
@@ -152,10 +160,15 @@ async function fetchGeminiApiCatalog() {
   });
   if (!res.ok) return [];
   const data = await res.json();
-  return (data.models || [])
+  return geminiEntries((data.models || [])
     .filter(m => (m.supportedGenerationMethods || []).includes('generateContent'))
-    .map(m => String(m.name || '').replace(/^models\//, ''))
-    .filter(id => /^gemini-\d/.test(id) && !/(image|tts|audio|live|embedding|computer-use|-\d{2,}$)/.test(id))
+    .map(m => String(m.name || '').replace(/^models\//, '')));
+}
+
+/** Ids de modelo de texto de Gemini -> entradas del catálogo (sin imagen, audio, embeddings, etc.) */
+function geminiEntries(ids) {
+  return [...new Set(ids)]
+    .filter(id => /^gemini-\d[\w.]*(-[a-z0-9.]+)*$/.test(id) && !/(image|tts|audio|live|embedding|computer-use|customtools|-\d{2,}$)/.test(id))
     .map(id => ({
       id,
       tier: id.includes('flash-lite') ? 'flash-lite' : id.includes('flash') ? 'flash' : 'pro',
@@ -163,20 +176,70 @@ async function fetchGeminiApiCatalog() {
     }));
 }
 
+/**
+ * Con la cuenta de Google de Gemini CLI (sin GEMINI_API_KEY): los modelos que Code Assist da a la cuenta,
+ * según su cuota (lo mismo que consulta el CLI para /stats). Así aparecen modelos nuevos antes de que el
+ * CLI instalado los conozca. Solo lee el token guardado por el CLI: si ha caducado no se renueva aquí
+ * (lo hace el propio CLI al usarlo) y se queda el catálogo del CLI.
+ */
+async function fetchGeminiCodeAssistCatalog() {
+  if (process.env.GEMINI_API_KEY) return [];
+  let creds;
+  try {
+    creds = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.gemini', 'oauth_creds.json'), 'utf-8'));
+  } catch {
+    return [];
+  }
+  const token = creds?.access_token;
+  if (!token || (creds.expiry_date && Date.now() > Number(creds.expiry_date) - 60 * 1000)) return [];
+  const base = `${process.env.CODE_ASSIST_ENDPOINT || 'https://cloudcode-pa.googleapis.com'}/${process.env.CODE_ASSIST_API_VERSION || 'v1internal'}`;
+  const post = async (method, body) => {
+    const res = await fetch(`${base}:${method}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(15000)
+    });
+    if (!res.ok) throw new Error(`Code Assist ${method}: HTTP ${res.status}`);
+    return res.json();
+  };
+  const envProject = process.env.GOOGLE_CLOUD_PROJECT || process.env.GOOGLE_CLOUD_PROJECT_ID || undefined;
+  const load = await post('loadCodeAssist', {
+    cloudaicompanionProject: envProject,
+    metadata: { ideType: 'IDE_UNSPECIFIED', platform: 'PLATFORM_UNSPECIFIED', pluginType: 'GEMINI', duetProject: envProject }
+  });
+  const project = load?.cloudaicompanionProject?.id || load?.cloudaicompanionProject || envProject;
+  if (typeof project !== 'string' || !project) return [];
+  const quota = await post('retrieveUserQuota', { project });
+  return geminiEntries((quota?.buckets || []).map(b => String(b?.modelId || '')));
+}
+
 function refreshGeminiCatalog() {
+  if (geminiCatalogRefresh) return geminiCatalogRefresh;
   if (Date.now() - geminiCatalogAt < GEMINI_REFRESH_MS) return;
   geminiCatalogAt = Date.now();
   const fromCli = readGeminiCliCatalog();
-  if (fromCli.length) geminiCatalog = fromCli;
-  fetchGeminiApiCatalog()
-    .then(fromApi => {
-      if (!fromApi.length) return;
-      const known = new Set((geminiCatalog || []).map(m => m.id));
-      geminiCatalog = [...(geminiCatalog || []), ...fromApi.filter(m => !known.has(m.id))];
+  if (fromCli.length) geminiCliCatalog = fromCli;
+  if (!geminiCatalog && geminiCliCatalog) geminiCatalog = geminiCliCatalog;
+  const remote = (source, read) => read().catch(err => {
+    console.warn(`[modelos] No se pudo consultar ${source}: ${err.message}`);
+    return [];
+  });
+  geminiCatalogRefresh = Promise.all([
+    remote('la API de Gemini', fetchGeminiApiCatalog),
+    remote('Code Assist (cuenta de Gemini CLI)', fetchGeminiCodeAssistCatalog)
+  ])
+    .then(lists => {
+      // Lo del CLI primero y, después, lo que solo conocen la API o Code Assist (sin arrastrar consultas viejas)
+      const base = geminiCliCatalog || [];
+      const known = new Set(base.map(m => m.id));
+      // Nada más antiguo que lo que ofrece el CLI (Code Assist también lista modelos retirados del selector)
+      const oldest = Math.min(...base.map(m => geminiLabel(m.id).version));
+      const extra = lists.flat().filter(m => geminiLabel(m.id).version >= (base.length ? oldest : 0) && !known.has(m.id) && known.add(m.id));
+      if (base.length || extra.length) geminiCatalog = [...base, ...extra];
     })
-    .catch(() => {
-      // se queda el catálogo del CLI
-    });
+    .finally(() => { geminiCatalogRefresh = null; });
+  return geminiCatalogRefresh;
 }
 
 /** gemini-3.1-pro-preview -> { version: 3.1, name: 'Gemini 3.1 Pro' } */
@@ -257,6 +320,19 @@ function geminiModels() {
 }
 
 /**
+ * Vuelve a leer ya los catálogos de Codex, Gemini CLI y Antigravity, sin esperar a que caduque la caché
+ * (tras actualizar una herramienta o al sincronizar a mano). Si había una lectura en curso, se espera y se
+ * repite, porque pudo empezar con el ejecutable anterior.
+ */
+export async function refreshProviderCatalogs() {
+  await Promise.all([codexRefresh, geminiCatalogRefresh, agyCatalogRefresh].map(p => p && p.catch(() => {})));
+  codexCatalogAt = 0;
+  geminiCatalogAt = 0;
+  agyCatalogAt = 0;
+  await Promise.all([refreshCodexCatalog(), refreshGeminiCatalog(), refreshAgyCatalog()]);
+}
+
+/**
  * Modelos de ChatGPT y Gemini que se añaden al catálogo de Claude
  */
 export function getProviderModels() {
@@ -292,9 +368,16 @@ export function invalidateProvidersStatus() {
   statusCache = null;
 }
 
+onGeminiAuthChange(() => invalidateProvidersStatus());
+
 export function getProvidersStatus() {
   refreshAgyAuth();
-  if (statusCache && Date.now() - statusAt < STATUS_TTL_MS) return statusCache;
+  const reconnectRequired = codexReconnectRequired();
+  const withCodexNotice = () => ({
+    ...statusCache,
+    codex: { loggedIn: statusCache.codex.loggedIn && !reconnectRequired, reconnectRequired }
+  });
+  if (statusCache && Date.now() - statusAt < STATUS_TTL_MS) return withCodexNotice();
   let codex = false;
   try {
     // Codex escribe el estado en stderr y sale con código 1 si no hay sesión
@@ -303,15 +386,27 @@ export function getProvidersStatus() {
   } catch {
     codex = false;
   }
-  const gemini = useAgy()
-    ? agyAuth
-    : fs.existsSync(path.join(os.homedir(), '.gemini', 'oauth_creds.json'));
+  const geminiAuth = getGeminiAuthState();
+  const agyActive = useAgy();
+  const gemini = agyActive ? agyAuth : geminiAuth.loggedIn;
   statusCache = {
     codex: { loggedIn: codex },
-    gemini: { loggedIn: gemini, backend: getGeminiBackend(), backends: hasAgy() ? GEMINI_BACKENDS : ['gemini'] }
+    gemini: {
+      loggedIn: gemini,
+      account: geminiAuth.account,
+      expiresAt: geminiAuth.expiresAt,
+      expired: geminiAuth.expired,
+      hasRefreshToken: geminiAuth.hasRefreshToken,
+      refreshing: geminiAuth.refreshing,
+      needsReauth: agyActive ? false : geminiAuth.needsReauth,
+      notice: agyActive ? null : geminiAuth.notice,
+      lastRefreshAt: geminiAuth.lastRefreshAt,
+      backend: getGeminiBackend(),
+      backends: hasAgy() ? GEMINI_BACKENDS : ['gemini']
+    }
   };
   statusAt = Date.now();
-  return statusCache;
+  return withCodexNotice();
 }
 
 // --------------------------------------------------------------------------

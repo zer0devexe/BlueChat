@@ -176,6 +176,7 @@ export function geminiPackageDir() {
 // Estado
 // --------------------------------------------------------------------------
 const installs = new Map(); // id -> { status, progress, error }
+const latestKnown = new Map(); // id -> versión de npm más nueva que la instalada desde la app
 let notify = () => {};
 export function setToolsNotifier(fn) { notify = fn; }
 
@@ -224,6 +225,7 @@ export function listTools({ includeLoginCommands = false } = {}) {
       installed: !!(app || bundled || system),
       source: app ? 'app' : bundled ? 'bundled' : system ? 'system' : null,
       version: app ? manifest.version : null,
+      latestVersion: app ? latestKnown.get(id) || null : null,
       ...(includeLoginCommands ? { loginCommand: toolLoginCommand(id, app || bundled || system) } : {}),
       ...progressInfo
     };
@@ -239,13 +241,49 @@ async function getJson(url) {
   return res.json();
 }
 
-/** Versión a instalar: la fijada; con ^x.y.z, la última de esa versión mayor */
-async function resolveVersion(spec) {
+// Actualización automática: los modelos nuevos (p. ej. de ChatGPT o Gemini) solo aparecen cuando la
+// herramienta que los publica los conoce, así que se sigue la etiqueta `latest` de npm. Se desactiva con
+// BLUECHAT_TOOLS_AUTO_UPDATE=0 (entonces solo se avisa de que hay versión nueva).
+const AUTO_UPDATE_INTERVAL_MS = 12 * 60 * 60 * 1000;
+export function toolsAutoUpdateEnabled() {
+  return !/^(0|false|no|off)$/i.test(String(process.env.BLUECHAT_TOOLS_AUTO_UPDATE ?? '').trim());
+}
+
+/** Compara x.y.z (sin sufijos): >0 si a es más nueva que b */
+export function compareVersions(a, b) {
+  const pa = String(a || '').split(/[.-]/).slice(0, 3).map(n => parseInt(n, 10) || 0);
+  const pb = String(b || '').split(/[.-]/).slice(0, 3).map(n => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) if (pa[i] !== pb[i]) return pa[i] - pb[i];
+  return 0;
+}
+
+/** Última versión estable publicada en npm (etiqueta `latest`), o null si no es x.y.z */
+async function latestVersion(spec) {
+  const { version } = await getJson(`${REGISTRY}/${spec.source.replace('/', '%2F')}/latest`);
+  return /^\d+\.\d+\.\d+$/.test(String(version || '')) ? version : null;
+}
+
+/**
+ * Versión a instalar. Con la actualización automática, la más nueva entre la fijada y la última de npm.
+ * Sin ella: la fijada; con ^x.y.z, la última de esa versión mayor.
+ */
+async function resolveVersion(spec, { newest = toolsAutoUpdateEnabled() } = {}) {
   const wanted = String(pinnedVersions()[spec.source] || 'latest');
   const exact = wanted.replace(/^[\^~=v]+/, '');
-  if (!wanted.startsWith('^') && /^\d+\.\d+\.\d+/.test(exact)) return exact;
-  const latest = (await getJson(`${REGISTRY}/${spec.source.replace('/', '%2F')}/latest`)).version;
-  if (!/^\d/.test(exact)) return latest;
+  const fixed = /^\d+\.\d+\.\d+/.test(exact);
+  if (fixed && !wanted.startsWith('^') && !newest) return exact;
+  let latest = null;
+  try {
+    latest = await latestVersion(spec);
+  } catch (err) {
+    if (!fixed) throw err;
+  }
+  if (!latest) {
+    if (fixed) return exact;
+    throw new Error(`npm no tiene una versión estable de ${spec.source}`);
+  }
+  if (!fixed) return latest;
+  if (newest) return compareVersions(latest, exact) > 0 ? latest : exact;
   return latest.split('.')[0] === exact.split('.')[0] ? latest : exact;
 }
 
@@ -367,8 +405,8 @@ async function runOfficialInstaller(id, spec) {
   }
 }
 
-/** Descarga e instala una herramienta (solo una a la vez por herramienta) */
-export async function installTool(id) {
+/** Descarga e instala una herramienta (solo una a la vez por herramienta). `version` fuerza una versión concreta */
+export async function installTool(id, { version: wantedVersion = null } = {}) {
   const spec = SPECS[id];
   if (!spec) throw new Error('Herramienta desconocida para este sistema');
   if (installs.get(id)?.status === 'installing') return;
@@ -385,7 +423,7 @@ export async function installTool(id) {
   report(id, { status: 'installing', progress: 0, error: null });
   const staging = path.join(TOOLS_DIR, `.${id}-${Date.now()}`);
   try {
-    const version = await resolveVersion(spec);
+    const version = wantedVersion || latestKnown.get(id) || await resolveVersion(spec);
     const { name, version: pkgVersion } = spec.package(version);
     const meta = await getJson(`${REGISTRY}/${name.replace('/', '%2F')}/${encodeURIComponent(pkgVersion)}`);
     const { tarball, integrity } = meta.dist || {};
@@ -422,6 +460,7 @@ export async function installTool(id) {
     if (old) fs.renameSync(dir, old);
     fs.renameSync(staging, dir);
     if (old) fs.rmSync(old, { recursive: true, force: true });
+    if (compareVersions(latestKnown.get(id), version) <= 0) latestKnown.delete(id);
     report(id, { status: 'done', progress: 100, version });
   } catch (err) {
     fs.rmSync(staging, { recursive: true, force: true });
@@ -439,3 +478,60 @@ export function uninstallTool(id) {
   notify({ type: 'tool_install', id, status: 'removed' });
 }
 
+
+// --------------------------------------------------------------------------
+// Actualización automática
+// --------------------------------------------------------------------------
+let checking = null;
+
+/**
+ * Compara las herramientas instaladas desde la app con la última versión de npm. Si hay una más nueva,
+ * la instala en segundo plano (misma comprobación sha512 que una instalación manual) salvo que la
+ * actualización automática esté desactivada: entonces solo se anota para mostrar "Actualizar a x.y.z".
+ * Devuelve los ids actualizados. Las de node_modules o del sistema no se tocan.
+ */
+export function checkToolUpdates({ install = toolsAutoUpdateEnabled() } = {}) {
+  if (checking) return checking;
+  checking = (async () => {
+    const updated = [];
+    for (const id of TOOL_IDS) {
+      const spec = SPECS[id];
+      const manifest = readManifest(id);
+      if (spec.installer || !manifest?.version || !appToolBinary(id)) continue;
+      let latest;
+      try {
+        latest = await latestVersion(spec);
+      } catch (err) {
+        console.warn(`[herramientas] No se pudo consultar la última versión de ${spec.label}: ${err.message}`);
+        continue;
+      }
+      if (!latest || compareVersions(latest, manifest.version) <= 0) {
+        latestKnown.delete(id);
+        continue;
+      }
+      const isNew = latestKnown.get(id) !== latest;
+      latestKnown.set(id, latest);
+      if (!install) {
+        if (isNew) notify({ type: 'tool_install', id, ...(installs.get(id) || {}), latestVersion: latest });
+        continue;
+      }
+      if (installs.get(id)?.status === 'installing') continue;
+      console.log(`[herramientas] Actualizando ${spec.label} ${manifest.version} → ${latest}`);
+      try {
+        await installTool(id, { version: latest });
+        updated.push(id);
+      } catch (err) {
+        console.warn(`[herramientas] No se pudo actualizar ${spec.label}: ${err.message}`);
+      }
+    }
+    return updated;
+  })().finally(() => { checking = null; });
+  return checking;
+}
+
+/** Comprueba actualizaciones poco después de arrancar y cada 12 horas */
+export function startToolsAutoUpdate({ delayMs = 60 * 1000, intervalMs = AUTO_UPDATE_INTERVAL_MS } = {}) {
+  const run = () => checkToolUpdates().catch(err => console.warn(`[herramientas] Error comprobando actualizaciones: ${err.message}`));
+  setTimeout(run, delayMs).unref();
+  setInterval(run, intervalMs).unref();
+}

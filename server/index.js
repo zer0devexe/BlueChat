@@ -45,7 +45,7 @@ import { createProject, projectToolHint, isProjectEdit } from './projectCreator.
 import { listProjects, createUserProject, updateProject, removeProject, registerProject } from './projectsStore.js';
 import { listLibrary } from './library.js';
 import { previewFile, pdfPageImage } from './filePreview.js';
-import { listTools, installTool, uninstallTool, setToolsNotifier, TOOL_IDS, toolAvailable, toolLabel } from './toolsManager.js';
+import { listTools, installTool, uninstallTool, setToolsNotifier, TOOL_IDS, toolAvailable, toolLabel, startToolsAutoUpdate, toolsAutoUpdateEnabled } from './toolsManager.js';
 
 import {
   getClaudeAuthStatus,
@@ -56,6 +56,7 @@ import {
   deleteClaudeTranscript,
   reviewKey
 } from './claudeRunner.js';
+import { startClaudeAuthKeeper, getClaudeAuthNotice, onClaudeAuthChange } from './claudeAuthKeeper.js';
 
 import {
   getOrchestrationConfig,
@@ -80,7 +81,19 @@ import {
 } from './modelsManager.js';
 
 import { refreshPricing, getPricingInfo } from './pricingManager.js';
-import { PROVIDERS, providerOf, getGeminiBackend, refreshAgyAuth, refreshAgyCatalog, getProviderModels, getProvidersStatus, invalidateProvidersStatus, executeWithProvider, setGeminiBackend, waitForCodexCatalog, onCodexCatalogUpdated } from './providers.js';
+import { PROVIDERS, providerOf, getGeminiBackend, refreshAgyAuth, refreshAgyCatalog, getProviderModels, getProvidersStatus, invalidateProvidersStatus, executeWithProvider, setGeminiBackend, waitForCodexCatalog, onCodexCatalogUpdated, refreshProviderCatalogs } from './providers.js';
+import { codexReconnectRequired, ensureCodexAuth, onCodexReconnectChanged, startCodexAuthChecks } from './codexAuth.js';
+import {
+  getGeminiAuthState,
+  refreshGeminiOAuthToken,
+  logoutGeminiAccount,
+  startGeminiAccountSwitch,
+  completeGeminiAccountSwitch,
+  cancelGeminiAccountSwitch,
+  startGeminiAuthMonitor,
+  stopGeminiAuthMonitor,
+  onGeminiAuthChange
+} from './geminiAuth.js';
 import {
   summarizeResultCost,
   recordUsage,
@@ -334,9 +347,32 @@ function pushIfAway(username, payload) {
 // Progreso de la instalación de herramientas: a todos (las cuentas dependen de ellas)
 setToolsNotifier((data) => {
   // Con una herramienta nueva cambian los motores disponibles (p. ej. Gemini con Antigravity)
-  if (data.status === 'done' || data.status === 'removed') invalidateProvidersStatus();
+  if (data.status === 'done' || data.status === 'removed') {
+    invalidateProvidersStatus();
+    // Una versión nueva de Codex o Gemini CLI puede traer modelos nuevos: catálogos al momento
+    refreshProviderCatalogs()
+      .then(broadcastModelsUpdated)
+      .catch(err => console.warn(`[modelos] No se pudieron recargar los catálogos: ${err.message}`));
+  }
   broadcast(data);
 });
+
+// Sesión de la cuenta de Claude del servidor: aviso a todos cuando no se puede renovar y cuando se arregla
+onClaudeAuthChange((notice) => broadcast({ type: 'claude_auth', notice }));
+
+// Cambios de sesión de Gemini: estado de proveedores a todos; detalles del flujo de acceso solo a admins
+function broadcastGeminiAuth() {
+  const providers = getProvidersStatus();
+  const adminPayload = JSON.stringify({ type: 'gemini_auth_updated', providers, auth: getGeminiAuthState() });
+  const userPayload = JSON.stringify({ type: 'gemini_auth_updated', providers });
+  for (const client of wss.clients) {
+    if (client.readyState !== WebSocket.OPEN || !client.isAuthenticated) continue;
+    const isAdmin = getUserFromToken(client.authToken)?.role === 'admin';
+    client.send(isAdmin ? adminPayload : userPayload);
+  }
+}
+
+onGeminiAuthChange(() => broadcastGeminiAuth());
 
 setPermissionNotifier((username, data) => {
   sendToUser(username, data);
@@ -568,10 +604,12 @@ app.get('/api/status', requireAuth, async (req, res) => {
   const clientKey = req.headers['x-claude-api-key'] || req.query.apiKey || null;
   const appMode = getAppMode();
   const auth = getClaudeAuthStatus(clientKey);
+  // Aviso si la sesión de la cuenta de Claude del servidor caducó y no se pudo renovar sola
+  const renewal = getClaudeAuthNotice();
   res.json({
     status: 'ok',
     appMode,
-    auth,
+    auth: renewal ? { ...auth, renewal } : auth,
     user: userInfo(req.user),
     currentWorkspace: getCurrentWorkspace(req.user),
     isTaskActive: isTaskActive(req.user.username),
@@ -584,7 +622,7 @@ app.get('/api/status', requireAuth, async (req, res) => {
 // Herramientas de IA opcionales (Claude Code, Codex, Gemini CLI, Antigravity): se instalan desde Ajustes
 app.get('/api/tools', requireAuth, (req, res) => {
   const canManage = req.user.role === 'admin';
-  res.json({ tools: listTools({ includeLoginCommands: canManage }), canManage });
+  res.json({ tools: listTools({ includeLoginCommands: canManage }), canManage, autoUpdate: toolsAutoUpdateEnabled() });
 });
 
 app.post('/api/tools/:id/install', requireAuth, requireAdmin, (req, res) => {
@@ -606,8 +644,18 @@ app.delete('/api/tools/:id', requireAuth, requireAdmin, (req, res) => {
 
 app.post('/api/tools/status', requireAuth, requireAdmin, async (_req, res) => {
   invalidateProvidersStatus();
-  await Promise.all([refreshAgyAuth({ force: true }), refreshAgyCatalog()]);
-  res.json({ providers: getProvidersStatus(), models: catalog(getAvailableModels()), defaultModel: getDefaultModelId() });
+  await Promise.all([
+    refreshAgyAuth({ force: true }),
+    refreshAgyCatalog(),
+    ensureCodexAuth({ manual: true }),
+    refreshGeminiOAuthToken({ force: false, reason: 'manual_status' }).catch(() => null)
+  ]);
+  res.json({
+    providers: getProvidersStatus(),
+    geminiAuth: getGeminiAuthState(),
+    models: catalog(getAvailableModels()),
+    defaultModel: getDefaultModelId()
+  });
 });
 
 // Catálogo completo: modelos de Claude (con su tarifa) + los de ChatGPT y Gemini
@@ -615,8 +663,14 @@ function catalog(claudeModels) {
   return [...withPricing(claudeModels), ...getProviderModels()];
 }
 
-onCodexCatalogUpdated(() => {
+function broadcastModelsUpdated() {
   broadcast({ type: 'models_updated', models: catalog(getAvailableModels()), defaultModel: getDefaultModelId() });
+}
+
+onCodexCatalogUpdated(broadcastModelsUpdated);
+
+onCodexReconnectChanged(reconnectRequired => {
+  broadcast({ type: 'codex_auth_changed', reconnectRequired });
 });
 
 // Dynamic Models Management Endpoints
@@ -645,6 +699,89 @@ app.post('/api/providers/gemini-backend', requireAuth, requireAdmin, async (req,
   } catch (err) {
     res.status(400).json({ success: false, error: err.message });
   }
+});
+
+// Gestión OAuth de Gemini CLI (solo admin): estado, renovación, cierre de sesión y «Cambiar cuenta de Gemini»
+app.get('/api/providers/gemini/auth', requireAuth, requireAdmin, (_req, res) => {
+  res.json({
+    success: true,
+    auth: getGeminiAuthState(),
+    providers: getProvidersStatus()
+  });
+});
+
+app.post('/api/providers/gemini/auth/refresh', requireAuth, requireAdmin, async (_req, res) => {
+  try {
+    const result = await refreshGeminiOAuthToken({ force: true, reason: 'manual' });
+    invalidateProvidersStatus();
+    res.json({
+      success: !!result?.ok,
+      refreshed: !!result?.refreshed,
+      reauthRequired: !!result?.reauthRequired,
+      message: result?.message || (result?.ok ? 'Sesión de Gemini renovada correctamente.' : 'No se pudo renovar la sesión de Gemini.'),
+      auth: getGeminiAuthState(),
+      providers: getProvidersStatus()
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message, auth: getGeminiAuthState(), providers: getProvidersStatus() });
+  }
+});
+
+app.post('/api/providers/gemini/auth/logout', requireAuth, requireAdmin, (_req, res) => {
+  try {
+    logoutGeminiAccount();
+    invalidateProvidersStatus();
+    res.json({
+      success: true,
+      auth: getGeminiAuthState(),
+      providers: getProvidersStatus()
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/providers/gemini/auth/switch', requireAuth, requireAdmin, (req, res) => {
+  try {
+    const clearCurrent = req.body?.clearCurrent !== false;
+    const flow = startGeminiAccountSwitch({ clearCurrent });
+    invalidateProvidersStatus();
+    res.json({
+      success: true,
+      authUrl: flow.authUrl,
+      expiresAt: flow.expiresAt,
+      auth: flow.auth,
+      providers: getProvidersStatus()
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message, auth: getGeminiAuthState(), providers: getProvidersStatus() });
+  }
+});
+
+app.post('/api/providers/gemini/auth/complete', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const code = typeof req.body?.code === 'string' ? req.body.code : '';
+    const result = await completeGeminiAccountSwitch(code);
+    invalidateProvidersStatus();
+    res.json({
+      success: true,
+      account: result.account,
+      hasRefreshToken: result.hasRefreshToken,
+      auth: result.auth,
+      providers: getProvidersStatus()
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message, auth: getGeminiAuthState(), providers: getProvidersStatus() });
+  }
+});
+
+app.post('/api/providers/gemini/auth/cancel', requireAuth, requireAdmin, (_req, res) => {
+  cancelGeminiAccountSwitch();
+  res.json({
+    success: true,
+    auth: getGeminiAuthState(),
+    providers: getProvidersStatus()
+  });
 });
 
 app.post('/api/models', requireAuth, requireAdmin, (req, res) => {
@@ -676,16 +813,23 @@ function resolveModelsCredential(clientKey = null) {
   return oauthToken ? { oauthToken } : null;
 }
 
-async function runModelsSync(clientKey = null, reason = 'manual') {
+async function runModelsSync(clientKey = null, reason = 'manual', { refreshCatalogs = false } = {}) {
   await refreshPricing();
-  const result = await syncModelsFromAnthropic(resolveModelsCredential(clientKey));
+  // Con refreshCatalogs, además se vuelven a leer ya los catálogos de Codex, Gemini y Antigravity (sin caché)
+  const [result] = await Promise.all([
+    syncModelsFromAnthropic(resolveModelsCredential(clientKey)),
+    refreshCatalogs
+      ? refreshProviderCatalogs().catch(err => console.warn(`[modelos] No se pudieron recargar los catálogos: ${err.message}`))
+      : null
+  ]);
   if (result.models) result.models = catalog(result.models);
+  if (refreshCatalogs) broadcastModelsUpdated();
   if (result.success) {
     const changes = result.addedCount || result.removedCount
       ? ` (+${result.addedCount} / -${result.removedCount})`
       : ' (sin cambios)';
     console.log(`[modelos] Sincronizados desde Anthropic [${reason}]: ${result.models.map(m => m.id).join(', ')}${changes}`);
-    if (result.addedCount || result.removedCount) {
+    if (!refreshCatalogs && (result.addedCount || result.removedCount)) {
       broadcast({ type: 'models_updated', models: result.models, defaultModel: result.defaultModel });
     }
   } else if (reason !== 'manual') {
@@ -696,7 +840,9 @@ async function runModelsSync(clientKey = null, reason = 'manual') {
 
 app.post('/api/models/sync', requireAuth, async (req, res) => {
   const clientKey = req.headers['x-claude-api-key'] || req.body?.apiKey || null;
-  const result = await runModelsSync(clientKey, 'manual');
+  // El botón Sincronizar del admin fuerza también los catálogos de ChatGPT y Gemini (al abrir la app, no)
+  const refreshCatalogs = req.user?.role === 'admin' && req.query.catalogs === '1';
+  const result = await runModelsSync(clientKey, 'manual', { refreshCatalogs });
   res.json(result);
 });
 
@@ -1519,6 +1665,7 @@ wss.on('connection', (ws) => {
             workspace: getCurrentWorkspace(authUser),
             isTaskActive: isTaskActive(authUser.username),
             user: userInfo(authUser),
+            codexReconnectRequired: codexReconnectRequired(),
             // Peticiones de permiso que siguen esperando (p. ej. tras perder la conexión en el móvil)
             pendingPermissions: listPendingFor(authUser.username),
             // Respuesta que sigue generándose aunque se cerrara la web
@@ -1589,6 +1736,12 @@ setInterval(() => runModelsSync(null, 'periódica'), MODELS_SYNC_INTERVAL_MS).un
 
 server.listen(PORT, HOST, () => {
   runModelsSync(null, 'arranque');
+  // Renueva la sesión OAuth de Claude cuando caduca (sin esperar a que falle una tarea)
+  startClaudeAuthKeeper();
+  startCodexAuthChecks();
+  startGeminiAuthMonitor();
+  // Codex, Gemini CLI y Claude Code instalados desde la app: al día con npm (BLUECHAT_TOOLS_AUTO_UPDATE=0 lo desactiva)
+  startToolsAutoUpdate();
 
   const ips = getLocalIps();
   const primaryIp = ips.length > 0 ? ips[0].address : 'localhost';
@@ -1597,7 +1750,10 @@ server.listen(PORT, HOST, () => {
   let authSummary = 'Consultando...';
   try {
     const auth = getClaudeAuthStatus();
-    if (auth && auth.loggedIn) {
+    const renewal = getClaudeAuthNotice();
+    if (renewal) {
+      authSummary = `⚠️ Sesión caducada sin renovar (Ejecuta: pnpm auth:login)`;
+    } else if (auth && auth.loggedIn) {
       const plan = auth.subscriptionType ? auth.subscriptionType.toUpperCase() : 'PRO';
       authSummary = `✅ Conectada (${auth.email || 'Cuenta activa'} - Plan ${plan})`;
     } else {
@@ -1630,6 +1786,7 @@ server.listen(PORT, HOST, () => {
 // Al apagar o reiniciar (pm2 restart, Ctrl+C) se guarda lo que llevan las respuestas en curso;
 // si no, la respuesta se perdía entera porque solo se guarda al terminar la tarea.
 function saveLiveTasksOnShutdown(signal) {
+  stopGeminiAuthMonitor();
   for (const [owner, live] of liveTasks) {
     const msg = live.message;
     msg.status = 'error';

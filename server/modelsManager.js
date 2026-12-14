@@ -3,6 +3,7 @@ import os from 'os';
 import path from 'path';
 import { getModelPricing } from './pricingManager.js';
 import { DATA_DIR } from './paths.js';
+import { renewClaudeLogin } from './claudeAuthKeeper.js';
 
 const modelsFilePath = path.join(DATA_DIR, 'models.json');
 
@@ -202,7 +203,11 @@ export function getHostOAuthToken() {
     if (!fs.existsSync(credsPath)) return null;
     const oauth = JSON.parse(fs.readFileSync(credsPath, 'utf-8')).claudeAiOauth;
     if (!oauth?.accessToken) return null;
-    if (oauth.expiresAt && Date.now() >= oauth.expiresAt) return null;
+    if (oauth.expiresAt && Date.now() >= oauth.expiresAt) {
+      // Caducado: el CLI lo renueva en segundo plano y la próxima consulta ya tendrá token
+      renewClaudeLogin('token caducado al consultar Anthropic').catch(() => {});
+      return null;
+    }
     return oauth.accessToken;
   } catch {
     return null;

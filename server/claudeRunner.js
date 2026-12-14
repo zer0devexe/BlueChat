@@ -7,6 +7,7 @@ import { DATA_DIR } from './paths.js';
 import { toolBinary } from './toolsManager.js';
 import { needsTextExtraction, extractText } from './attachmentText.js';
 import { sandboxSettings, sandboxEnv } from './sandbox.js';
+import { isClaudeAuthError, usesHostClaudeLogin, renewClaudeLogin, reportClaudeAuthFailure, CLAUDE_RELOGIN_MESSAGE } from './claudeAuthKeeper.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -315,24 +316,36 @@ export function ensureSessionInProject(configDir, sessionId, cwd) {
   return false;
 }
 
-export function executeTask({
-  prompt,
-  workspace,
-  sessionId,
-  owner,
-  permissionMode = 'auto',
-  permissionBridge,
-  model,
-  apiKey,
-  attachments,
-  effort,
-  outputStyle,
-  customInstructions,
-  sandboxDir,
-  onEvent,
-  onDone,
-  onError
-}) {
+// Al reintentar una tarea que ya había avanzado se retoma su sesión en lugar de repetirla desde cero
+const AUTH_RESUME_PROMPT = 'La respuesta anterior se cortó por un fallo de autenticación que ya está resuelto. Continúa la tarea exactamente donde la dejaste, sin repetir lo que ya está hecho.';
+
+export function executeTask(options) {
+  return runClaudeTask(options, false);
+}
+
+/**
+ * Una ejecución del CLI. Si Claude rechaza la sesión de la cuenta del servidor (token caducado), se pide
+ * al CLI que la renueve y la tarea se reintenta una sola vez (`retried`); si no se puede, el error lo dice claro.
+ */
+function runClaudeTask(options, retried) {
+  let { prompt } = options;
+  const {
+    workspace,
+    sessionId,
+    owner,
+    permissionMode = 'auto',
+    permissionBridge,
+    model,
+    apiKey,
+    attachments,
+    effort,
+    outputStyle,
+    customInstructions,
+    sandboxDir,
+    onEvent,
+    onDone,
+    onError
+  } = options;
   if (activeProcesses.has(owner)) {
     throw new Error('Ya tienes una tarea en ejecución con Claude Code. Cancélala primero.');
   }
@@ -472,6 +485,9 @@ export function executeTask({
   let accumulatedStderr = '';
   let fullResult = null;
   let isFallback = false;
+  // Fallo de autenticación detectado en la salida y si la tarea ya había hecho algo (texto o herramientas)
+  let authFailure = null;
+  let sawWork = false;
 
   // Multiplataforma: en Windows .cmd requiere cmd.exe /c
   // En Linux/macOS el binario se ejecuta directamente (manejado por el shebang de node)
@@ -517,6 +533,16 @@ export function executeTask({
         // Los eventos de subagentes (Task) llevan parent_tool_use_id: su texto no se mezcla con la respuesta principal
         const isSubagent = !!event.parent_tool_use_id;
 
+        // Claude Code responde con un mensaje sintético { error: 'authentication_failed' } si no acepta la sesión
+        if (event.type === 'assistant' && !isSubagent && typeof event.error === 'string' && /auth|login|oauth/i.test(event.error)) {
+          authFailure = event.error;
+          continue;
+        }
+        if (event.type === 'result' && event.is_error && (authFailure || isClaudeAuthError(event.result))) {
+          authFailure = authFailure || String(event.result || 'authentication_failed');
+          continue;
+        }
+
         // Con --include-partial-messages los eventos de la API llegan envueltos en { type: 'stream_event', event }
         if (event.type === 'stream_event' && event.event) {
           const inner = event.event;
@@ -527,6 +553,7 @@ export function executeTask({
             onEvent({ type: 'text_delta', text: '\n\n', sessionId: capturedSessionId });
           } else if (inner.type === 'content_block_delta' && inner.delta) {
             if (inner.delta.type === 'text_delta') {
+              sawWork = true;
               accumulatedText += inner.delta.text;
               onEvent({
                 type: 'text_delta',
@@ -545,6 +572,7 @@ export function executeTask({
           // Mensaje completo del asistente: aquí llegan las llamadas a herramientas con su input completo
           for (const block of event.message.content) {
             if (block.type !== 'tool_use') continue;
+            sawWork = true;
             onEvent({
               type: 'tool_use',
               id: block.id,
@@ -646,7 +674,11 @@ export function executeTask({
     releaseProcess(owner, child);
     removeTempDir(temp?.dir);
 
-    if (code === 0 || fullResult) {
+    const authProblem = authFailure
+      || (code !== 0 && !fullResult && isClaudeAuthError(accumulatedStderr) ? accumulatedStderr : null);
+    if (authProblem) {
+      handleAuthFailure(authProblem, code);
+    } else if (code === 0 || fullResult) {
       onDone({
         success: true,
         exitCode: code,
@@ -666,6 +698,53 @@ export function executeTask({
       });
     }
   });
+
+  const failAuth = (message, exitCode, extra = {}) => onError({
+    success: false,
+    exitCode,
+    sessionId: capturedSessionId,
+    text: accumulatedText,
+    stderr: accumulatedStderr,
+    message,
+    authError: true,
+    ...extra
+  });
+
+  function handleAuthFailure(detail, exitCode) {
+    // Con una API key (propia o del .env) no hay nada que renovar
+    if (!usesHostClaudeLogin(apiKey)) {
+      console.warn(`[Claude] Tarea de ${owner} rechazada: la API key no es válida.`);
+      failAuth('Claude ha rechazado la API key: comprueba que sea correcta y siga activa.', exitCode);
+      return;
+    }
+    if (retried || activeProcesses.has(owner)) {
+      reportClaudeAuthFailure(detail);
+      failAuth(CLAUDE_RELOGIN_MESSAGE, exitCode, { authExpired: true });
+      return;
+    }
+    // Mientras se renueva, el hueco del usuario sigue ocupado (y se puede cancelar)
+    const waiting = { pid: null, canceled: false, kill() { this.canceled = true; } };
+    activeProcesses.set(owner, waiting);
+    console.warn(`[Claude] Tarea de ${owner} rechazada por autenticación: se renueva la sesión y se reintenta una vez.`);
+    renewClaudeLogin('tarea rechazada por autenticación')
+      .catch(() => ({ ok: false }))
+      .then(({ ok }) => {
+        releaseProcess(owner, waiting);
+        if (waiting.canceled) {
+          onError({ success: false, exitCode, sessionId: capturedSessionId, text: accumulatedText, message: 'Tarea cancelada.' });
+        } else if (!ok) {
+          failAuth(CLAUDE_RELOGIN_MESSAGE, exitCode, { authExpired: true });
+        } else {
+          const resume = sawWork && capturedSessionId;
+          console.log(`[Claude] Reintentando la tarea de ${owner} con la sesión renovada${resume ? ' (retomando la sesión)' : ''}.`);
+          try {
+            runClaudeTask(resume ? { ...options, sessionId: capturedSessionId, prompt: AUTH_RESUME_PROMPT, attachments: null } : options, true);
+          } catch (err) {
+            onError({ success: false, sessionId: capturedSessionId, message: err.message });
+          }
+        }
+      });
+  }
 
   child.on('error', (err) => {
     releaseProcess(owner, child);
@@ -689,6 +768,11 @@ export function releaseProcess(owner, child) {
 
 // Terminar un proceso y sus hijos
 function killProcess(proc) {
+  // Tarea esperando a que se renueve la sesión de Claude: no hay proceso que matar
+  if (!proc.pid) {
+    proc.kill?.('SIGTERM');
+    return;
+  }
   if (process.platform === 'win32') {
     try {
       execSync(`taskkill /pid ${proc.pid} /T /F`);

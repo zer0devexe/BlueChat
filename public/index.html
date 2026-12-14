@@ -117,6 +117,9 @@
   <!-- ====================================================================
        PANTALLA DE LOGIN (.env)
        ==================================================================== -->
+  <!-- Región viva persistente del rastro de trabajo (Trabajando / Hecho / Detenido) -->
+  <div class="sr-only" id="trace-live" role="status" aria-live="polite" aria-atomic="true"></div>
+
   <div class="login-container" id="login-screen">
     <aside class="login-hero" aria-hidden="true">
       <div class="login-blob login-blob-1"></div>
@@ -379,14 +382,39 @@
         </div>
       </header>
 
+      <!-- La sesión de la cuenta de Claude del servidor caducó y no se pudo renovar sola -->
+      <div class="claude-auth-banner" id="claude-auth-banner" role="alert" hidden>
+        <svg aria-hidden="true"><use href="#i-key"/></svg>
+        <p class="claude-auth-banner-text" id="claude-auth-banner-text"></p>
+        <button type="button" class="icon-btn" id="btn-claude-auth-banner-close" title="Ocultar aviso" aria-label="Ocultar aviso">
+          <svg><use href="#i-plus"/></svg>
+        </button>
+      </div>
+
       <main class="chat-viewport" id="chat-viewport">
         <p class="project-access-note" id="project-access-note" hidden>Pide al administrador que te asigne un proyecto para empezar.</p>
+        <div class="gemini-auth-banner" id="gemini-auth-notice" hidden role="alert">
+          <div class="gemini-auth-banner-body">
+            <strong class="gemini-auth-banner-title">Sesión de Gemini pendiente de renovación</strong>
+            <p class="gemini-auth-banner-text" id="gemini-auth-notice-text"></p>
+          </div>
+          <div class="gemini-auth-banner-actions">
+            <button type="button" class="btn-secondary-dark" id="btn-gemini-notice-refresh">Reintentar</button>
+            <button type="button" class="btn-primary-terracotta" id="btn-gemini-notice-switch">Cambiar cuenta de Gemini</button>
+          </div>
+        </div>
         <div class="empty-state" id="empty-state">
           <h1 class="empty-greeting">
             <span class="greeting-mark brand-logo"><img class="raptor-mark" src="/logo-mark.png?v=1" alt=""></span>
             <span class="greeting-mark greeting-mark-incognito"><svg><use href="#i-ghost"/></svg></span>
             <span id="greeting-text">¿En qué estamos pensando?</span>
           </h1>
+          <p class="empty-context" id="empty-context"><svg><use href="#i-folder"/></svg><span id="empty-context-name">Proyecto</span></p>
+          <div class="empty-actions" id="empty-actions">
+            <button type="button" class="empty-action" data-empty="continue"><svg><use href="#i-folder"/></svg><span>Continuar en el proyecto</span></button>
+            <button type="button" class="empty-action" data-empty="incognito"><svg><use href="#i-ghost"/></svg><span>Nuevo chat incógnito</span></button>
+            <button type="button" class="empty-action" data-empty="folder"><svg><use href="#i-refresh"/></svg><span>Cambiar carpeta</span></button>
+          </div>
           <p class="empty-subtext"></p>
           <p class="incognito-note">Esta conversación no aparecerá en Recientes y se borrará al salir del modo incógnito.</p>
         </div>
@@ -398,6 +426,10 @@
         <div class="composer">
           <div class="permission-dock" id="permission-dock" aria-live="polite" hidden></div>
           <div class="plan-alert" id="plan-alert" role="alert" hidden></div>
+          <div class="plan-alert" id="codex-auth-notice" role="alert" hidden>
+            <span class="plan-alert-text"><strong>Reconecta ChatGPT</strong></span>
+            <button type="button" class="btn-text" id="btn-codex-auth-settings">Abrir ajustes</button>
+          </div>
           <div class="input-card">
             <div class="slash-popup" id="slash-popup" role="listbox" aria-label="Comandos" style="display: none;">
               <div class="slash-popup-header">Comandos disponibles</div>
@@ -409,7 +441,7 @@
 
             <textarea
               id="prompt-input"
-              placeholder="¿En qué puedo ayudarte hoy?"
+              placeholder="Cuéntale a Blue qué hay que hacer…"
               rows="1"
               aria-label="Mensaje"
             ></textarea>
@@ -486,7 +518,7 @@
                 <input type="file" id="attach-input" multiple hidden>
               <!-- Selector de modelo + esfuerzo -->
               <div class="custom-dropdown" id="dropdown-model">
-                <button type="button" class="chip-btn model-selector-btn" id="btn-model-trigger" aria-haspopup="listbox" aria-expanded="false" title="Modelo, razonamiento y modo">
+                <button type="button" class="chip-btn model-selector-btn" id="btn-model-trigger" aria-haspopup="dialog" aria-expanded="false" title="Modelo, razonamiento y modo">
                   <span class="model-trigger-icon"><svg id="current-model-icon"><use href="#i-claude"/></svg></span>
                   <span class="model-trigger-text">
                     <span class="model-name-text" id="current-model-name">Opus 5.5</span>
@@ -514,53 +546,7 @@
             </div>
           </div>
 
-          <!-- Controles bajo la caja de texto -->
-          <div class="composer-toolbar">
-            <div class="toolbar-right">
-
-              <!-- Modo de ejecución -->
-              <div class="custom-dropdown" id="dropdown-mode" hidden>
-
-                <div class="dropdown-menu mode-menu" id="menu-mode-options" role="listbox">
-                  <div class="dropdown-section-header">Modo de ejecución</div>
-
-                  <div class="dropdown-item mode-option" data-value="acceptEdits" data-label="Aceptar ediciones" role="option" aria-selected="false">
-                    <div class="item-content">
-                      <div class="item-title">Aceptar ediciones</div>
-                      <div class="item-desc">Edita archivos sin preguntar; pide permiso para comandos</div>
-                    </div>
-                    <svg class="item-check"><use href="#i-check"/></svg>
-                  </div>
-
-                  <div class="dropdown-item mode-option selected" data-value="auto" data-label="Autónomo" role="option" aria-selected="true">
-                    <div class="item-content">
-                      <div class="item-title">Autónomo</div>
-                      <div class="item-desc">Trabaja de principio a fin sin pedir confirmaciones</div>
-                    </div>
-                    <svg class="item-check"><use href="#i-check"/></svg>
-                  </div>
-
-                  <div class="dropdown-item mode-option" data-value="manual" data-label="Manual" role="option" aria-selected="false">
-                    <div class="item-content">
-                      <div class="item-title">Manual</div>
-                      <div class="item-desc">Te pide confirmación antes de cada acción</div>
-                    </div>
-                    <svg class="item-check"><use href="#i-check"/></svg>
-                  </div>
-
-                  <div class="dropdown-item mode-option" data-value="plan" data-label="Modo Plan" role="option" aria-selected="false">
-                    <div class="item-content">
-                      <div class="item-title">Modo Plan</div>
-                      <div class="item-desc">Analiza y propone un plan antes de tocar nada</div>
-                    </div>
-                    <svg class="item-check"><use href="#i-check"/></svg>
-                  </div>
-                </div>
-
-                <input type="hidden" id="permission-mode" value="auto">
-              </div>
-            </div>
-          </div>
+          <input type="hidden" id="permission-mode" value="auto">
 
           <div class="provider-usage-chips" id="provider-usage-chips" aria-label="Uso por IA" hidden>
             <button type="button" class="chip-btn plan-chip" id="plan-chip" title="Ver uso de Claude"><svg class="chip-icon"><use href="#i-claude"/></svg>Claude · uso</button>
@@ -700,10 +686,47 @@
 
         <section id="server-tools" hidden aria-labelledby="server-tools-title">
           <h3 id="server-tools-title">Herramientas del servidor</h3>
+          <p id="codex-auth-settings-notice" role="status" hidden><strong>Reconecta ChatGPT.</strong> Ejecuta el comando de inicio de sesión de Codex en el servidor y pulsa «Comprobar conexiones».</p>
           <p>Inicia sesión por SSH con el usuario que ejecuta BlueChat.</p>
           <ul id="server-tools-list"></ul>
           <button type="button" class="btn-secondary-dark" id="btn-refresh-server-tools">Comprobar conexiones</button>
           <p id="server-tools-status" role="status"></p>
+
+          <div class="gemini-account-panel" id="gemini-account-panel" hidden>
+            <div class="gemini-account-header">
+              <div>
+                <h4 class="gemini-account-title">Cuenta de Gemini</h4>
+                <p class="gemini-account-email" id="gemini-account-email">Sin cuenta de Google conectada</p>
+              </div>
+              <span class="gemini-account-badge" id="gemini-account-badge">Sin conectar</span>
+            </div>
+            <p class="gemini-account-meta" id="gemini-account-meta"></p>
+            <div class="key-status-box error" id="gemini-account-alert" style="display: none;"></div>
+            <div class="gemini-account-actions">
+              <button type="button" class="btn-primary-terracotta" id="btn-gemini-switch-account">Cambiar cuenta de Gemini</button>
+              <button type="button" class="btn-secondary-dark" id="btn-gemini-refresh-token" hidden>Renovar sesión</button>
+              <button type="button" class="btn-danger-outline" id="btn-gemini-logout-account" hidden>Cerrar sesión</button>
+            </div>
+            <div class="gemini-login-flow" id="gemini-login-flow" hidden>
+              <ol class="gemini-login-steps">
+                <li>Se ha cerrado la sesión anterior de Google en Gemini CLI.</li>
+                <li>Abre el enlace de Google, inicia sesión con la <strong>nueva cuenta</strong> y acepta los permisos.</li>
+                <li>Copia el <strong>código de autorización</strong> que muestra Google y pégalo abajo.</li>
+              </ol>
+              <div class="gemini-login-url-row">
+                <a class="btn-secondary-dark" id="gemini-login-open-link" href="#" target="_blank" rel="noopener noreferrer">Abrir enlace de Google</a>
+                <button type="button" class="btn-text" id="btn-gemini-copy-url">Copiar enlace</button>
+              </div>
+              <input type="text" id="gemini-login-url-preview" class="client-key-input gemini-login-url-input" readonly aria-label="Enlace de inicio de sesión de Google">
+              <label for="gemini-login-code-input" class="key-field-label">Código de autorización de Google</label>
+              <div class="gemini-login-code-row">
+                <input type="text" id="gemini-login-code-input" class="client-key-input" placeholder="Pega aquí el código o la URL completa" autocomplete="off" spellcheck="false">
+                <button type="button" class="btn-primary-terracotta" id="btn-gemini-complete-login">Completar</button>
+                <button type="button" class="btn-text" id="btn-gemini-cancel-login">Cancelar</button>
+              </div>
+            </div>
+            <p class="gemini-account-status" id="gemini-account-status" role="status"></p>
+          </div>
         </section>
       </div>
 

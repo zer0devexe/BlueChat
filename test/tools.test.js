@@ -6,7 +6,7 @@ import path from 'path';
 import zlib from 'zlib';
 import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
-import { toolSpecs, tarExtractor } from '../server/toolsManager.js';
+import { toolSpecs, tarExtractor, compareVersions, toolsAutoUpdateEnabled } from '../server/toolsManager.js';
 
 test('herramientas: paquete de cada sistema', () => {
   const linux = toolSpecs({ platform: 'linux', arch: 'x64', musl: false });
@@ -85,4 +85,27 @@ test('herramientas: Antigravity se instala con el instalador oficial de Google',
   const win = toolSpecs({ platform: 'win32', arch: 'x64' });
   assert.equal(win.agy.installer.url, 'https://antigravity.google/cli/install.ps1');
   assert.equal(win.agy.installer.run('C:\\t\\install.ps1')[0], 'powershell.exe');
+});
+
+test('herramientas: comparar versiones y desactivar la actualización automática', () => {
+  assert.ok(compareVersions('0.177.4', '0.172.0') > 0);
+  assert.ok(compareVersions('2.1.346', '2.1.346') === 0);
+  assert.ok(compareVersions('0.73.0', '0.100.0') < 0);
+  assert.ok(compareVersions('3.0.0', '2.99.99') > 0);
+  assert.ok(compareVersions(undefined, '1.0.0') < 0);
+
+  const saved = process.env.BLUECHAT_TOOLS_AUTO_UPDATE;
+  try {
+    delete process.env.BLUECHAT_TOOLS_AUTO_UPDATE;
+    assert.equal(toolsAutoUpdateEnabled(), true);
+    for (const off of ['0', 'false', 'OFF', 'no']) {
+      process.env.BLUECHAT_TOOLS_AUTO_UPDATE = off;
+      assert.equal(toolsAutoUpdateEnabled(), false);
+    }
+    process.env.BLUECHAT_TOOLS_AUTO_UPDATE = '1';
+    assert.equal(toolsAutoUpdateEnabled(), true);
+  } finally {
+    if (saved === undefined) delete process.env.BLUECHAT_TOOLS_AUTO_UPDATE;
+    else process.env.BLUECHAT_TOOLS_AUTO_UPDATE = saved;
+  }
 });

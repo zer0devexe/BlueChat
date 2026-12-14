@@ -1,6 +1,7 @@
 import { renderMarkdown, escapeHtml } from './markdown.js?v=pdf-download-2';
 import { renderServerSwitch } from './servers.js?v=2';
 import { PROJECT_ICONS, PROJECT_COLORS, projectIconSvg } from './projectIcons.js?v=2';
+import { createGeminiAuthUI } from './geminiAuth.js?v=1';
 
 // ==========================================================================
 // BlueChat - Cliente web propio con Auth .env e Historial
@@ -54,6 +55,7 @@ function writePref(key, value) {
 
 let selectedEffort = readPref('bluechat_effort', 'auto');
 let selectedOutputStyle = readPref('bluechat_output_style', 'default');
+const PROMPT_PLACEHOLDER = 'Cuéntale a Blue qué hay que hacer…';
 let incognitoMode = false;
 let incognitoSessionId = null;
 let sessionFilter = '';
@@ -103,11 +105,8 @@ const btnModelTrigger = document.getElementById('btn-model-trigger');
 const currentModelName = document.getElementById('current-model-name');
 const currentModelTag = document.getElementById('current-model-tag');
 
-const dropdownMode = document.getElementById('dropdown-mode');
-const btnModeTrigger = document.getElementById('btn-mode-trigger');
 const currentModeIcon = document.getElementById('current-mode-icon');
 const currentModeLabel = document.getElementById('current-mode-label');
-const menuModeOptions = document.getElementById('menu-mode-options');
 
 // DOM Elements: Custom Model Modal
 const customModelModal = document.getElementById('custom-model-modal');
@@ -726,11 +725,16 @@ async function loadInitialStatus() {
     if (data.auth) {
       serverAuthInfo = data.auth;
     }
-    if (data.providers) providersStatus = data.providers;
+    if (data.providers) {
+      providersStatus = data.providers;
+      renderCodexAuthNotice();
+      geminiAuthUI.syncFromStatus();
+    }
     if (data.appMode) {
       appMode = data.appMode;
       updateModeUI();
     }
+    if (data.auth) applyClaudeAuthNotice(data.auth.renewal || null);
     if (data.currentWorkspace) {
       updateWorkspaceUI(data.currentWorkspace);
     }
@@ -1568,7 +1572,11 @@ function resumeLiveTask(live) {
   const msg = live.message || {};
   startStreamingAssistant();
   lastTaskSeq = live.seq || 0;
-  if (msg.time) currentTraceStart = msg.time;
+  if (msg.time) {
+    // El temporizador cuenta desde que empezó la tarea en el servidor, no desde que se reabrió la web
+    currentTraceStart = msg.time;
+    traceStartTimer(currentTrace, msg.time);
+  }
   for (const t of msg.tools || []) {
     if (t.subagent) continue;
     const step = traceAddStep(currentTrace, { ...t, status: t.status === 'error' ? 'running' : t.status });
@@ -1603,7 +1611,7 @@ async function deleteSession(id) {
 function newChat() {
   closeLibrary();
   activeProjectName = null;
-  promptInput.placeholder = '¿En qué puedo ayudarte hoy?';
+  promptInput.placeholder = PROMPT_PLACEHOLDER;
   discardIncognitoSession();
   activeSessionId = null;
   renderMessageQueue();
@@ -1822,6 +1830,10 @@ function friendlyStep(tool, input) {
     case 'Task':
     case 'Agent': return 'Repartiendo el trabajo';
     case 'TodoWrite': return 'Organizando los pasos';
+    case 'ToolSearch': return 'Preparando herramientas';
+    case 'Skill': return 'Usando una habilidad';
+    case 'ExitPlanMode': return 'Proponiendo un plan';
+    case 'AskUserQuestion': return 'Preguntándote algo';
     case 'Bash': {
       const c = String(i.command || '').toLowerCase();
       if (/\b(pip|npm|apt|venv|install)\b/.test(c)) return 'Preparando herramientas';
@@ -1830,7 +1842,28 @@ function friendlyStep(tool, input) {
       if (/\b(python3?|node)\b/.test(c)) return 'Ejecutando un script';
       return 'Trabajando';
     }
-    default: return 'Trabajando';
+    default: {
+      const t = String(tool || '');
+      // Herramientas MCP (mcp__servidor__accion), delegación y web: verbo propio según la acción
+      if (/^mcp__/i.test(t)) {
+        const parts = t.split('__');
+        const server = (parts[1] || '').replace(/^plugin_[^_]+_/, '').replace(/[_-]+/g, ' ').trim();
+        // La acción se compara por palabras (no por subcadena): «delete_asset» no es un «set»
+        const words = (parts.slice(2).join('_') || '').toLowerCase().split(/[_\W]+/).filter(Boolean);
+        const has = (...keys) => words.some(w => keys.some(k => w.startsWith(k)));
+        const where = server ? ` en ${server}` : '';
+        if (has('delete', 'remove')) return `Borrando${where}`;
+        if (has('search', 'query', 'find', 'list', 'lookup')) return `Buscando${where}`;
+        if (has('fetch', 'read', 'get', 'open', 'navigate', 'snapshot', 'screenshot')) return `Consultando${where}`;
+        if (has('create', 'write', 'send', 'post', 'publish', 'update', 'edit', 'set', 'upload')) return `Enviando datos${where}`;
+        if (has('delegate', 'task', 'agent', 'thread')) return 'Delegando una tarea';
+        return server ? `Usando ${server}` : 'Usando una herramienta';
+      }
+      if (/delegat|subagent|spawn|agent/i.test(t)) return 'Delegando una tarea';
+      if (/web|browser|fetch|http|url/i.test(t)) return 'Consultando la web';
+      if (/search|grep|find/i.test(t)) return 'Buscando';
+      return 'Trabajando';
+    }
   }
 }
 
@@ -1856,6 +1889,7 @@ function buildWorkTrace() {
       <span class="wt-ind" aria-hidden="true"></span>
       <span class="wt-label">Pensando…</span>
       <span class="wt-count"></span>
+      <span class="wt-timer" hidden aria-hidden="true"></span>
       <svg class="wt-chevron" aria-hidden="true"><use href="#i-chevron-down"/></svg>
     </summary>
     <div class="wt-body">
@@ -1866,6 +1900,24 @@ function buildWorkTrace() {
       <ol class="wt-steps"></ol>
     </div>`;
   return el;
+}
+
+// Solo los cambios de fase se anuncian (no cada paso ni cada segundo). La región vive en el HTML
+// (#trace-live) para existir antes del primer aviso y sobrevivir cuando el rastro vacío se elimina.
+function traceAnnounce(text) {
+  const live = document.getElementById('trace-live');
+  if (live && text && live.textContent !== text) live.textContent = text;
+}
+
+// Temporizador en vivo a la derecha del resumen mientras trabaja
+function traceStartTimer(trace, start) {
+  const el = trace.querySelector('.wt-timer');
+  clearInterval(trace._timer);
+  el.hidden = false;
+  trace._start = start;
+  const tick = () => { el.textContent = formatTraceSecs(Math.max(0, Math.floor((Date.now() - trace._start) / 1000))); };
+  tick();
+  trace._timer = setInterval(() => { if (!trace.isConnected) clearInterval(trace._timer); else tick(); }, 1000);
 }
 
 function pluralSteps(n) {
@@ -1899,7 +1951,10 @@ function traceRefresh(trace) {
   const last = steps[steps.length - 1];
   trace.querySelector('.wt-label').textContent = last ? last.dataset.label : 'Pensando…';
   trace.querySelector('.wt-count').textContent = steps.length ? `· ${pluralSteps(steps.length)}` : '';
-  trace.classList.toggle('has-waiting', !!trace.querySelector('.wt-step.is-waiting'));
+  const waiting = !!trace.querySelector('.wt-step.is-waiting');
+  trace.classList.toggle('has-waiting', waiting);
+  // 'Esperando permiso' ya lo anuncia el panel de permisos (aria-live): aquí no se repite
+  if (trace.classList.contains('is-running') && !waiting) traceAnnounce('Trabajando');
 }
 
 function traceSetThinking(trace, text) {
@@ -1910,8 +1965,14 @@ function traceSetThinking(trace, text) {
 }
 
 // Cerrar el rastro: se pliega y resume "Hecho · N pasos · Xs". Sin pasos ni razonamiento, desaparece.
-function traceFinish(trace, status = 'done', durationMs = 0) {
+// announce: solo al terminar una respuesta en vivo (no al pintar el historial). 'Error' no se anuncia
+// si ya sale el aviso role=alert de la tarea.
+function traceFinish(trace, status = 'done', durationMs = 0, announce = false) {
   if (!trace) return;
+  clearInterval(trace._timer);
+  trace.querySelector('.wt-timer').hidden = true;
+  const head = { done: 'Hecho', error: 'Error', canceled: 'Detenido' }[status] || 'Hecho';
+  if (announce) traceAnnounce(head);
   trace.querySelectorAll('.wt-step.is-running, .wt-step.is-waiting').forEach(li => setStepStatus(li, 'done'));
   const n = trace.querySelectorAll('.wt-step').length;
   const hasThinking = !trace.querySelector('.wt-thinking').hidden;
@@ -1920,10 +1981,13 @@ function traceFinish(trace, status = 'done', durationMs = 0) {
   trace.classList.add('is-finished', `is-${status}`);
   trace.open = false;
   const secs = durationMs > 0 ? Math.max(1, Math.round(durationMs / 1000)) : 0;
-  const head = { done: 'Hecho', error: 'Error', canceled: 'Detenido' }[status] || 'Hecho';
+  // Acabó bien pero algún paso falló: se cuenta como aviso en ámbar
+  const errs = status === 'done' ? trace.querySelectorAll('.wt-step.is-error').length : 0;
+  trace.classList.toggle('has-error', errs > 0);
   const parts = [n ? pluralSteps(n) : 'Razonamiento', secs ? formatTraceSecs(secs) : ''].filter(Boolean);
   trace.querySelector('.wt-label').textContent = head;
-  trace.querySelector('.wt-count').textContent = `· ${parts.join(' · ')}`;
+  trace.querySelector('.wt-count').innerHTML = `· ${escapeHtml(parts.join(' · '))}` +
+    (errs ? ` · <span class="wt-warn">${errs} ${errs === 1 ? 'aviso' : 'avisos'}</span>` : '');
 }
 
 function assistantRowHtml(bodyHtml = '') {
@@ -1948,6 +2012,8 @@ function startStreamingAssistant() {
   currentTrace = buildWorkTrace();
   currentTrace.classList.add('is-running');
   currentTraceStart = Date.now();
+  traceStartTimer(currentTrace, currentTraceStart);
+  traceAnnounce('Trabajando');
   row.querySelector('.msg-bubble').prepend(currentTrace);
 
   messagesContainer.appendChild(row);
@@ -2502,7 +2568,8 @@ async function handleSlashSync() {
   `);
 
   try {
-    const res = await authFetch('/api/models/sync', { method: 'POST' });
+    // ?catalogs=1: también vuelve a leer los catálogos de Codex, Gemini y Antigravity (solo admin)
+    const res = await authFetch('/api/models/sync?catalogs=1', { method: 'POST' });
     const data = await res.json();
     if (data.success) {
       await loadModels();
@@ -2611,6 +2678,7 @@ async function sendPrompt(customPrompt, { skipPlanCheck = false, queued = null }
     })));
   } catch (err) {
     showToast('No se pudieron leer los archivos adjuntos');
+    finishToolCards('canceled');
     setRunning(false);
     return;
   }
@@ -2736,9 +2804,9 @@ function renderMessageQueue() {
 }
 
 // Marcar como terminadas las herramientas que no recibieron resultado (fin de tarea, error o cancelación)
-function finishToolCards(status = 'done') {
+function finishToolCards(status = 'done', { announce = true } = {}) {
   currentToolCards.clear();
-  traceFinish(currentTrace, status, currentTraceStart ? Date.now() - currentTraceStart : 0);
+  traceFinish(currentTrace, status, currentTraceStart ? Date.now() - currentTraceStart : 0, announce && !!currentTrace);
   currentTrace = null;
 }
 
@@ -2761,6 +2829,7 @@ function handleWsMessage(data) {
   switch (data.type) {
     case 'auth_success':
       if (data.user) applyCurrentUser(data.user);
+      if (typeof data.codexReconnectRequired === 'boolean') updateCodexReconnect(data.codexReconnectRequired);
       if (data.workspace) updateWorkspaceUI(data.workspace);
       // La tarea siguió en el servidor mientras no había conexión: recuperar lo generado
       if (data.liveTask) {
@@ -2867,6 +2936,10 @@ function handleWsMessage(data) {
       break;
     }
 
+    case 'claude_auth':
+      applyClaudeAuthNotice(data.notice || null);
+      break;
+
     case 'plan_limits':
       if (!clientApiKey && data.limits) {
         planLimitsData = data.limits;
@@ -2895,11 +2968,12 @@ function handleWsMessage(data) {
       break;
 
     case 'task_error':
-      finishToolCards('error');
+      // Con aviso role=alert ('Error: …') el rastro no repite 'Error'
+      finishToolCards('error', { announce: !currentTextElement });
       if (currentTextElement) {
         currentTextElement.style.display = '';
-        currentTextElement.innerHTML += `<div style="color:var(--danger-red); margin-top:8px; display:flex; align-items:center; gap:6px;">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;">
+        currentTextElement.innerHTML += `<div class="task-error" role="alert">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="10"></circle>
             <line x1="15" y1="9" x2="9" y2="15"></line>
             <line x1="9" y1="9" x2="15" y2="15"></line>
@@ -2949,6 +3023,15 @@ function handleWsMessage(data) {
 
     case 'models_updated':
       applyModelsList(data.models, data.defaultModel);
+      break;
+
+    case 'codex_auth_changed':
+      updateCodexReconnect(data.reconnectRequired);
+      if (!data.reconnectRequired) loadInitialStatus();
+      break;
+
+    case 'gemini_auth_updated':
+      geminiAuthUI.handleWsUpdate(data);
       break;
   }
 }
@@ -3184,12 +3267,13 @@ async function loadServerTools({ refresh = false } = {}) {
       if (!response.ok) throw new Error();
       const data = await response.json();
       providersStatus = data.providers;
+      renderCodexAuthNotice();
       applyModelsList(data.models, data.defaultModel);
     }
 
     const response = await authFetch('/api/tools');
     if (!response.ok) throw new Error();
-    const { tools } = await response.json();
+    const { tools, autoUpdate } = await response.json();
     list.replaceChildren(...tools.map(tool => {
       const item = document.createElement('li');
       const label = document.createElement('strong');
@@ -3197,7 +3281,10 @@ async function loadServerTools({ refresh = false } = {}) {
       const action = document.createElement('button');
       action.type = 'button';
       action.className = 'btn-text';
-      action.textContent = tool.installing ? 'Instalando…' : tool.installed ? 'Actualizar' : 'Instalar';
+      action.textContent = tool.installing ? 'Instalando…'
+        : tool.latestVersion ? `Actualizar a ${tool.latestVersion}`
+        : tool.installed ? 'Actualizar' : 'Instalar';
+      if (tool.source === 'app' && autoUpdate) action.title = 'Se actualiza sola cuando sale una versión nueva';
       action.disabled = tool.installing;
       item.append(label, ' ', action);
       if (tool.loginCommand) {
@@ -3208,6 +3295,12 @@ async function loadServerTools({ refresh = false } = {}) {
       if (tool.installed && tool.id === 'agy' && providersStatus.gemini?.backend === 'antigravity') {
         const connected = providersStatus.gemini.loggedIn;
         item.append(connected === true ? ' · conectado' : connected === false ? ' · sin conectar' : ' · conexión sin verificar');
+      }
+      if (tool.installed && tool.id === 'gemini') {
+        const g = providersStatus.gemini;
+        if (g?.needsReauth) item.append(' · sesión caducada');
+        else if (g?.account) item.append(` · ${g.account}`);
+        else if (g?.backend === 'gemini') item.append(g.loggedIn ? ' · conectado' : ' · sin conectar');
       }
       if (tool.error) item.append(document.createElement('br'), tool.error);
       action.addEventListener('click', async () => {
@@ -3224,6 +3317,7 @@ async function loadServerTools({ refresh = false } = {}) {
       return item;
     }));
     status.textContent = '';
+    geminiAuthUI.load({ silent: !refresh });
   } catch {
     status.textContent = 'No se pudo obtener el estado de las herramientas.';
   } finally {
@@ -3232,6 +3326,35 @@ async function loadServerTools({ refresh = false } = {}) {
 }
 
 document.getElementById('btn-refresh-server-tools').addEventListener('click', () => loadServerTools({ refresh: true }));
+document.getElementById('btn-codex-auth-settings').addEventListener('click', openKeyModal);
+
+function updateCodexReconnect(reconnectRequired) {
+  providersStatus.codex = { ...providersStatus.codex, reconnectRequired };
+  renderCodexAuthNotice();
+}
+
+function renderCodexAuthNotice() {
+  const show = currentUser?.role === 'admin' && providersStatus.codex?.reconnectRequired;
+  document.getElementById('codex-auth-notice').hidden = !show;
+  document.getElementById('codex-auth-settings-notice').hidden = !show;
+}
+
+const geminiAuthUI = createGeminiAuthUI({
+  authFetch,
+  isAdmin: () => isAdminUser(),
+  getGeminiProviderStatus: () => providersStatus?.gemini || null,
+  applyProvidersStatus: (next) => {
+    if (!next) return;
+    providersStatus = next;
+    if (keyModal?.style.display === 'flex' && isAdminUser()) {
+      // Reflejar el nuevo estado de Gemini sin recargar todo el modal en bucle
+      const list = document.getElementById('server-tools-list');
+      if (list && !list.children.length) loadServerTools();
+    }
+  },
+  openKeyModal: () => openKeyModal(),
+  showToast
+});
 
 function openKeyModal() {
   if (!keyModal) return;
@@ -3483,6 +3606,7 @@ async function setGeminiBackend(backend) {
     const data = await res.json();
     if (!data.success) throw new Error(data.error || 'No se pudo cambiar');
     providersStatus = data.providers;
+    geminiAuthUI.syncFromStatus();
     applyModelsList(data.models, data.defaultModel);
     showToast(`Gemini ahora usa ${GEMINI_BACKEND_LABELS[backend] || backend}`);
   } catch (err) {
@@ -3676,7 +3800,7 @@ async function deleteCustomModel(id) {
 
 async function handleSyncModels() {
   try {
-    const res = await authFetch('/api/models/sync', { method: 'POST' });
+    const res = await authFetch('/api/models/sync?catalogs=1', { method: 'POST' });
     const data = await res.json();
     if (data.success) {
       applyModelsList(data.models, data.defaultModel);
@@ -3816,9 +3940,6 @@ function initModelAndMode() {
 function applyAllowedModes() {
   const allowed = currentUser?.allowedModes;
   if (!Array.isArray(allowed) || allowed.length === 0) return;
-  document.querySelectorAll('.mode-option').forEach(opt => {
-    opt.hidden = !allowed.includes(opt.getAttribute('data-value'));
-  });
   const current = permissionMode ? permissionMode.value : null;
   if (!allowed.includes(current)) {
     const fallback = allowed[0];
@@ -3832,12 +3953,6 @@ function setPermissionMode(modeValue, modeIcon, modeLabel) {
   const info = EXECUTION_MODES[modeValue] || { icon: modeIcon || '', label: modeLabel || modeValue };
   if (currentModeIcon) currentModeIcon.innerHTML = info.icon;
   if (currentModeLabel) currentModeLabel.textContent = info.label;
-
-  document.querySelectorAll('.mode-option').forEach(opt => {
-    const isMatch = opt.getAttribute('data-value') === modeValue;
-    opt.classList.toggle('selected', isMatch);
-    opt.setAttribute('aria-selected', isMatch ? 'true' : 'false');
-  });
 }
 
 function closeAllDropdowns() {
@@ -3854,29 +3969,6 @@ function setupDropdowns() {
       openModelPicker();
     });
   }
-
-  if (btnModeTrigger) {
-    btnModeTrigger.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const willOpen = !dropdownMode.classList.contains('open');
-      closeAllDropdowns();
-      if (willOpen) {
-        dropdownMode.classList.add('open');
-        btnModeTrigger.setAttribute('aria-expanded', 'true');
-        placeDropdownMenu(dropdownMode);
-      }
-    });
-  }
-
-  document.querySelectorAll('.mode-option').forEach(opt => {
-    opt.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const val = opt.getAttribute('data-value');
-      const label = opt.getAttribute('data-label');
-      setPermissionMode(val, null, label);
-      closeAllDropdowns();
-    });
-  });
 
   document.addEventListener('click', (e) => {
     closeAllDropdowns();
@@ -3915,6 +4007,7 @@ function mpProviderOf(m) {
 }
 function mpConnected(provider) {
   if (provider === 'claude' || provider === 'other') return true;
+  if (provider === 'codex' && providersStatus.codex?.reconnectRequired) return false;
   return !!providersStatus?.[provider]?.loggedIn;
 }
 function mpFavorites() {
@@ -3940,16 +4033,31 @@ function mpChoose(m) {
   return true;
 }
 
-function closeModelPicker() {
+// Mientras el selector está abierto el resto de la app no es operable ni aparece en el árbol de accesibilidad
+function mpSetBackgroundInert(on) {
+  const app = document.getElementById('main-app');
+  if (app) app.inert = on;
+}
+
+// restoreFocus: solo cuando el cierre viene de una acción del usuario dentro del selector (Esc, Listo,
+// elegir con Intro, tocar fuera, arrastrar la hoja). Al cambiar el ancho de la ventana, con Ctrl+1…9
+// mientras se escribe o al abrir 'Añadir modelo' no se toca el foco: lo gestiona quien lo provoca.
+function closeModelPicker({ restoreFocus = false } = {}) {
   if (!mpOpen) return;
+  const active = document.activeElement;
+  const focusWasInside = !active || active === document.body || mpOpen.contains(active);
+  mpOpen._cleanup?.();
   mpOpen.remove();
   mpOpen = null;
+  mpSetBackgroundInert(false);
   btnModelTrigger?.setAttribute('aria-expanded', 'false');
+  // En móvil sin abrir el teclado (el botón no es un campo de texto)
+  if (restoreFocus && focusWasInside) btnModelTrigger?.focus({ preventScroll: true });
 }
 
 function openModelPicker() {
   closeAllDropdowns();
-  if (mpOpen) { closeModelPicker(); return; }
+  if (mpOpen) { closeModelPicker({ restoreFocus: true }); return; }
   if (mobileQuery.matches) document.activeElement?.blur?.();
   mpLastWidth = innerWidth;
   const providers = MP_PROVIDERS.filter(p => availableModelsList.some(m => mpProviderOf(m) === p.id));
@@ -3961,18 +4069,21 @@ function openModelPicker() {
   const root = document.createElement('div');
   root.className = 'mp2-layer';
   root.innerHTML = `
-    <div class="mp2" role="dialog" aria-label="Elegir modelo">
+    <div class="mp2" role="dialog" aria-modal="true" aria-label="Elegir modelo" tabindex="-1">
+      <div class="mp2-grip" aria-hidden="true" title="Arrastra hacia abajo para cerrar"></div>
       <nav class="mp2-rail" aria-label="Proveedores"></nav>
       <div class="mp2-main">
-        <label class="mp2-search"><svg><use href="#i-search"/></svg><input type="text" placeholder="Buscar modelos…" aria-label="Buscar modelos"></label>
+        <label class="mp2-search"><svg><use href="#i-search"/></svg><input type="text" role="combobox" aria-expanded="true" aria-controls="mp2-list" aria-autocomplete="list" aria-haspopup="listbox" aria-describedby="mp2-hint" placeholder="Buscar modelos…" aria-label="Buscar modelos" autocomplete="off"></label>
+        <span class="sr-only" id="mp2-hint">Flechas arriba y abajo para moverte por la lista, Intro para elegir, Mayús más Intro para marcar o quitar favorito.</span>
         <div class="mp2-engine" hidden></div>
-        <div class="mp2-list" role="listbox"></div>
+        <div class="mp2-list" id="mp2-list" role="listbox" aria-label="Modelos"></div>
       </div>
       <aside class="mp2-effort"></aside>
-      ${isAdminUser() ? `<footer class="mp2-foot">
-        <button type="button" class="mp2-link" data-act="add"><svg><use href="#i-plus"/></svg>Añadir modelo</button>
-        <button type="button" class="mp2-link" data-act="sync"><svg><use href="#i-refresh"/></svg>Sincronizar</button>
-      </footer>` : ''}
+      <footer class="mp2-foot${isAdminUser() ? '' : ' no-admin'}">
+        ${isAdminUser() ? `<button type="button" class="mp2-link" data-act="add"><svg><use href="#i-plus"/></svg>Añadir modelo</button>
+        <button type="button" class="mp2-link" data-act="sync"><svg><use href="#i-refresh"/></svg>Sincronizar</button>` : ''}
+        <button type="button" class="mp2-done" data-act="done">Listo</button>
+      </footer>
     </div>`;
   const panel = root.querySelector('.mp2');
   const rail = root.querySelector('.mp2-rail');
@@ -3990,23 +4101,34 @@ function openModelPicker() {
 
   const drawRail = () => {
     const searching = !!search.value.trim();
-    rail.innerHTML = [`<button type="button" class="mp2-tab${tab === 'fav' && !searching ? ' on' : ''}" data-tab="fav" title="Favoritos">${MP_STAR}</button>`,
-      ...providers.map(p => `<button type="button" class="mp2-tab${tab === p.id && !searching ? ' on' : ''}${mpConnected(p.id) ? '' : ' off'}" data-tab="${p.id}" title="${escapeHtml(p.label)}${mpConnected(p.id) ? '' : ' · sin conectar'}">${mpIcon(p.icon)}</button>`)].join('');
+    rail.innerHTML = [`<button type="button" class="mp2-tab${tab === 'fav' && !searching ? ' on' : ''}" data-tab="fav" title="Favoritos" aria-label="Favoritos" aria-pressed="${tab === 'fav' && !searching}">${MP_STAR}</button>`,
+      ...providers.map(p => `<button type="button" class="mp2-tab${tab === p.id && !searching ? ' on' : ''}${mpConnected(p.id) ? '' : ' off'}" data-tab="${p.id}" title="${escapeHtml(p.label)}${mpConnected(p.id) ? '' : ' · sin conectar'}" aria-label="${escapeHtml(p.label)}${mpConnected(p.id) ? '' : ' (sin conectar)'}" aria-pressed="${tab === p.id && !searching}">${mpIcon(p.icon)}</button>`)].join('');
   };
 
   const drawEngine = () => {
     const status = providersStatus?.gemini;
-    const show = tab === 'gemini' && !search.value.trim() && Array.isArray(status?.backends) && status.backends.length > 1;
+    const hasBackends = Array.isArray(status?.backends) && status.backends.length > 1;
+    const showAccount = status?.backend !== 'antigravity' && (status?.account || status?.needsReauth);
+    const show = tab === 'gemini' && !search.value.trim() && (hasBackends || showAccount);
     engine.hidden = !show;
     if (!show) return;
-    engine.innerHTML = `<span>Motor</span>${status.backends.map(b => `<button type="button" class="mp2-seg${status.backend === b ? ' on' : ''}" data-backend="${b}">${escapeHtml(GEMINI_BACKEND_LABELS[b] || b)}</button>`).join('')}`;
+    const parts = [];
+    if (hasBackends) {
+      parts.push(`<span>Motor</span>${status.backends.map(b => `<button type="button" class="mp2-seg${status.backend === b ? ' on' : ''}" data-backend="${b}" aria-pressed="${status.backend === b}">${escapeHtml(GEMINI_BACKEND_LABELS[b] || b)}</button>`).join('')}`);
+    }
+    if (showAccount) {
+      const label = status.needsReauth ? 'Sesión caducada' : status.account;
+      parts.push(`<span class="mp2-gemini-account${status.needsReauth ? ' is-warn' : ''}" title="${escapeHtml(status.notice || label)}">${escapeHtml(label)}</span>`);
+    }
+    engine.innerHTML = parts.join('');
   };
 
   const drawList = () => {
     const models = visible();
     const fav = mpFavorites();
     if (!models.length) {
-      list.innerHTML = `<div class="mp2-empty">${search.value.trim() ? 'Ningún modelo coincide' : tab === 'fav' ? 'Marca modelos con la estrella para tenerlos aquí (y elegirlos con Ctrl+1…9)' : 'No hay modelos'}</div>`;
+      list.innerHTML = `<div class="mp2-empty" role="status">${search.value.trim() ? 'Ningún modelo coincide' : tab === 'fav' ? 'Marca modelos con la estrella para tenerlos aquí (y elegirlos con Ctrl+1…9)' : 'No hay modelos'}</div>`;
+      search.removeAttribute('aria-activedescendant');
       return;
     }
     if (active >= models.length) active = models.length - 1;
@@ -4017,29 +4139,32 @@ function openModelPicker() {
       const on = mpConnected(provider);
       const sel = m.id === selectedModel;
       const sub = m.tag && provider === 'other' ? `<span class="mp2-tag">${escapeHtml(m.tag)}</span>` : '';
-      return `<div class="mp2-row${sel ? ' selected' : ''}${i === active ? ' active' : ''}${on ? '' : ' off'}" role="option" aria-selected="${sel}" data-id="${escapeHtml(m.id)}">
+      return `<div class="mp2-row${sel ? ' selected' : ''}${i === active ? ' active' : ''}${on ? '' : ' off'}" id="mp2-opt-${i}" role="option" aria-selected="${sel}" data-id="${escapeHtml(m.id)}">
         ${mpIcon(prov.icon)}
         <span class="mp2-name">${escapeHtml(shortModelName(m.name))}</span>${sub}
         ${on ? '' : '<span class="mp2-warn">sin conectar</span>'}
-        ${sel ? '<svg class="mp2-check"><use href="#i-check"/></svg>' : ''}
+        ${fi >= 0 ? '<span class="sr-only">, favorito</span>' : ''}
+        ${sel ? '<svg class="mp2-check" aria-hidden="true"><use href="#i-check"/></svg>' : ''}
         <span class="mp2-grow"></span>
-        ${fi >= 0 && fi < 9 ? `<kbd class="mp2-kbd">Ctrl+${fi + 1}</kbd>` : ''}
-        <button type="button" class="mp2-fav${fi >= 0 ? ' on' : ''}" data-fav="${escapeHtml(m.id)}" title="${fi >= 0 ? 'Quitar de favoritos' : 'Añadir a favoritos'}">${MP_STAR}</button>
+        ${fi >= 0 && fi < 9 ? `<kbd class="mp2-kbd" aria-hidden="true">Ctrl+${fi + 1}</kbd>` : ''}
+        <span class="mp2-fav${fi >= 0 ? ' on' : ''}" data-fav="${escapeHtml(m.id)}" aria-hidden="true" title="${fi >= 0 ? 'Quitar de favoritos' : 'Añadir a favoritos'}">${MP_STAR}</span>
       </div>`;
     }).join('');
+    if (active >= 0) search.setAttribute('aria-activedescendant', `mp2-opt-${active}`);
+    else search.removeAttribute('aria-activedescendant');
   };
 
   const drawEffort = () => {
     const levels = effortLevelsFor(selectedModel);
     const info = getModelInfo(selectedModel) || {};
     if (!levels.length) {
-      effort.innerHTML = `<div class="mp2-eff-head"><span>Razonamiento</span><span class="mp2-eff-model">${escapeHtml(shortModelName(info.name || selectedModel))}</span></div><div class="mp2-empty">Este modelo no admite niveles de razonamiento</div>`;
+      effort.innerHTML = `<div class="mp2-group" role="group" aria-labelledby="mp2-eff-label"><div class="mp2-eff-head"><span id="mp2-eff-label">Razonamiento</span><span class="mp2-eff-model">${escapeHtml(shortModelName(info.name || selectedModel))}</span></div><div class="mp2-opts"><div class="mp2-empty">No admite niveles</div></div></div>`;
       return;
     }
     const current = effectiveEffort() || 'auto';
-    effort.innerHTML = `<div class="mp2-eff-head"><span>Razonamiento</span><span class="mp2-eff-model">${escapeHtml(shortModelName(info.name || selectedModel))}</span></div>` +
+    effort.innerHTML = `<div class="mp2-group" role="group" aria-labelledby="mp2-eff-label"><div class="mp2-eff-head"><span id="mp2-eff-label">Razonamiento</span><span class="mp2-eff-model">${escapeHtml(shortModelName(info.name || selectedModel))}</span></div><div class="mp2-opts">` +
       EFFORT_OPTIONS.filter(o => o.value === 'auto' || levels.includes(o.value)).map(o =>
-        `<button type="button" class="mp2-eff${o.value === current ? ' on' : ''}" data-effort="${o.value}" title="${escapeHtml(o.desc)}"><span>${o.label}</span>${o.value === current ? '<svg class="mp2-check"><use href="#i-check"/></svg>' : ''}</button>`).join('');
+        `<button type="button" class="mp2-eff${o.value === current ? ' on' : ''}" data-effort="${o.value}" title="${escapeHtml(o.desc)}" aria-pressed="${o.value === current}"><span>${o.label}</span>${o.value === current ? '<svg class="mp2-check" aria-hidden="true"><use href="#i-check"/></svg>' : ''}</button>`).join('') + '</div></div>';
   };
 
   // Modo de ejecución, junto al razonamiento: todo se elige desde el mismo selector
@@ -4048,13 +4173,18 @@ function openModelPicker() {
     const current = permissionMode ? permissionMode.value : 'auto';
     const modes = ['auto', 'acceptEdits', 'manual', 'plan'].filter(v => !Array.isArray(allowed) || !allowed.length || allowed.includes(v));
     const desc = { auto: 'De principio a fin, sin preguntar', acceptEdits: 'Edita solo; pide permiso para comandos', manual: 'Confirma cada acción', plan: 'Propone un plan antes de tocar nada' };
-    effort.insertAdjacentHTML('beforeend', `<div class="mp2-eff-head mp2-mode-head"><span>Modo</span></div>` + modes.map(v => {
+    effort.insertAdjacentHTML('beforeend', `<div class="mp2-group mp2-mode-group" role="group" aria-labelledby="mp2-mode-label"><div class="mp2-eff-head mp2-mode-head"><span id="mp2-mode-label">Modo</span></div><div class="mp2-opts">` + modes.map(v => {
       const info = EXECUTION_MODES[v];
-      return `<button type="button" class="mp2-eff mp2-mode${v === current ? ' on' : ''}" data-mode="${v}" title="${escapeHtml(desc[v])}"><span class="mp2-mode-ic">${info.icon}</span><span>${escapeHtml(info.label)}</span>${v === current ? '<svg class="mp2-check"><use href="#i-check"/></svg>' : ''}</button>`;
-    }).join(''));
+      return `<button type="button" class="mp2-eff mp2-mode${v === current ? ' on' : ''}" data-mode="${v}" title="${escapeHtml(desc[v])}" aria-pressed="${v === current}"><span class="mp2-mode-ic" aria-hidden="true">${info.icon}</span><span>${escapeHtml(info.label)}</span>${v === current ? '<svg class="mp2-check" aria-hidden="true"><use href="#i-check"/></svg>' : ''}</button>`;
+    }).join('') + '</div></div>');
   };
 
-  const draw = () => { drawRail(); drawEngine(); drawList(); drawEffort(); drawMode(); place(); };
+  // En móvil las filas Razonamiento/Modo se desplazan: el chip activo siempre a la vista
+  const showActiveChips = () => effort.querySelectorAll('.mp2-opts').forEach(o => {
+    const on = o.querySelector('.on');
+    if (on) o.scrollLeft = Math.max(0, on.offsetLeft - o.offsetLeft - 8);
+  });
+  const draw = () => { drawRail(); drawEngine(); drawList(); drawEffort(); drawMode(); place(); showActiveChips(); };
 
   const place = () => {
     if (mobileQuery.matches) { panel.style.left = panel.style.top = ''; return; }
@@ -4067,35 +4197,114 @@ function openModelPicker() {
     panel.style.top = `${Math.max(8, top)}px`;
   };
 
+  // Al repintar se destruye el control que tenía el foco: sin esto el foco caería en <body> y Tab/Esc
+  // dejarían de actuar sobre el panel. Se devuelve al mismo control (o al panel/búsqueda si ya no existe).
+  const keepFocusInside = (t) => {
+    if (mpOpen !== root || panel.contains(document.activeElement)) return;
+    const key = ['tab', 'fav', 'effort', 'mode', 'backend'].find(k => t.dataset[k] !== undefined);
+    const sel = key ? `[data-${key}="${CSS.escape(t.dataset[key])}"]` : null;
+    sel && panel.querySelector(sel)?.focus({ preventScroll: true });
+    if (!panel.contains(document.activeElement)) (mobileQuery.matches ? panel : search).focus({ preventScroll: true });
+  };
+
   root.addEventListener('click', async (e) => {
-    if (e.target === root) { closeModelPicker(); return; }
+    if (e.target === root) { closeModelPicker({ restoreFocus: true }); return; }
     e.stopPropagation();
     const t = e.target.closest('[data-tab],[data-fav],[data-effort],[data-mode],[data-backend],[data-act],.mp2-row');
     if (!t) return;
     if (t.dataset.tab) { tab = t.dataset.tab; writePref(MP_TAB_KEY, tab); search.value = ''; active = -1; draw(); if (!mobileQuery.matches) search.focus(); }
     else if (t.dataset.fav) { mpToggleFavorite(t.dataset.fav); drawList(); }
-    else if (t.dataset.effort) { selectedEffort = t.dataset.effort; writePref('bluechat_effort', selectedEffort); updateModelTrigger(); drawEffort(); drawMode(); }
-    else if (t.dataset.mode) { setPermissionMode(t.dataset.mode, null, EXECUTION_MODES[t.dataset.mode]?.label); drawEffort(); drawMode(); }
+    else if (t.dataset.effort) { selectedEffort = t.dataset.effort; writePref('bluechat_effort', selectedEffort); updateModelTrigger(); drawEffort(); drawMode(); showActiveChips(); }
+    else if (t.dataset.mode) { setPermissionMode(t.dataset.mode, null, EXECUTION_MODES[t.dataset.mode]?.label); drawEffort(); drawMode(); showActiveChips(); }
     else if (t.dataset.backend) { if (providersStatus.gemini?.backend !== t.dataset.backend) { await setGeminiBackend(t.dataset.backend); draw(); } }
+    else if (t.dataset.act === 'done') closeModelPicker({ restoreFocus: true });
     else if (t.dataset.act === 'add') { closeModelPicker(); openCustomModelModal(); }
-    else if (t.dataset.act === 'sync') { closeModelPicker(); handleSyncModels(); }
+    else if (t.dataset.act === 'sync') { closeModelPicker({ restoreFocus: true }); handleSyncModels(); }
     else if (t.classList.contains('mp2-row')) {
       const m = availableModelsList.find(x => x.id === t.dataset.id);
       // Se queda abierto para poder ajustar el razonamiento; se cierra fuera o con Esc
       if (m && mpChoose(m)) { drawList(); drawEffort(); drawMode(); }
     }
+    keepFocusInside(t);
   });
   search.addEventListener('input', () => { active = search.value.trim() ? 0 : -1; drawRail(); drawEngine(); drawList(); });
   search.addEventListener('keydown', (e) => {
     const rows = visible();
     if (e.key === 'ArrowDown') { e.preventDefault(); active = Math.min(rows.length - 1, active + 1); drawList(); list.querySelector('.mp2-row.active')?.scrollIntoView({ block: 'nearest' }); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); active = Math.max(0, active - 1); drawList(); list.querySelector('.mp2-row.active')?.scrollIntoView({ block: 'nearest' }); }
-    else if (e.key === 'Enter') { e.preventDefault(); const m = rows[active >= 0 ? active : 0]; if (m && mpChoose(m)) closeModelPicker(); }
-    else if (e.key === 'Escape') { e.preventDefault(); closeModelPicker(); }
+    else if (e.key === 'Enter' && e.shiftKey) {
+      e.preventDefault();
+      const m = rows[active >= 0 ? active : 0];
+      if (m) { mpToggleFavorite(m.id); drawList(); }
+    }
+    else if (e.key === 'Enter') { e.preventDefault(); const m = rows[active >= 0 ? active : 0]; if (m && mpChoose(m)) closeModelPicker({ restoreFocus: true }); }
+    else if (e.key === 'Escape') { e.preventDefault(); closeModelPicker({ restoreFocus: true }); }
   });
+
+  // Trampa de foco: Tab no sale del panel; Esc cierra desde cualquier control
+  panel.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); closeModelPicker({ restoreFocus: true }); return; }
+    if (e.key !== 'Tab') return;
+    const f = [...panel.querySelectorAll('button, input, [tabindex]:not([tabindex="-1"])')].filter(el => !el.disabled && el.offsetParent !== null);
+    if (!f.length) return;
+    const first = f[0], last = f[f.length - 1];
+    if (e.shiftKey && (document.activeElement === first || document.activeElement === panel)) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  });
+
+  // Móvil: con el teclado virtual abierto la hoja se queda dentro del área visible (arriba del teclado y
+  // sin pasar de su alto), así Razonamiento, Modo y Listo siguen al alcance. En iOS el teclado no
+  // redimensiona la página, por eso se calcula desde visualViewport.
+  const vv = window.visualViewport;
+  const fitSheet = () => {
+    if (!vv || !mobileQuery.matches) {
+      panel.style.removeProperty('--mp-kb');
+      panel.style.removeProperty('--mp-vvh');
+      panel.classList.remove('kb-open');
+      return;
+    }
+    const kb = Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop));
+    panel.style.setProperty('--mp-kb', `${kb}px`);
+    panel.style.setProperty('--mp-vvh', `${Math.round(vv.height)}px`);
+    panel.classList.toggle('kb-open', kb > 40);
+  };
+  vv?.addEventListener('resize', fitSheet);
+  vv?.addEventListener('scroll', fitSheet);
+  root._cleanup = () => {
+    vv?.removeEventListener('resize', fitSheet);
+    vv?.removeEventListener('scroll', fitSheet);
+  };
+  fitSheet();
+
+  // Arrastrar el asa hacia abajo cierra la hoja; si no llega al umbral, vuelve a su sitio
+  const grip = root.querySelector('.mp2-grip');
+  let drag = null;
+  grip.addEventListener('pointerdown', (e) => {
+    if (!mobileQuery.matches || e.button > 0) return;
+    drag = { id: e.pointerId, y0: e.clientY, dy: 0, t0: performance.now() };
+    grip.setPointerCapture(e.pointerId);
+    panel.style.transition = 'none';
+  });
+  grip.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    drag.dy = Math.max(0, e.clientY - drag.y0);
+    panel.style.transform = `translateY(${drag.dy}px)`;
+  });
+  const endDrag = (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const { dy, t0 } = drag;
+    drag = null;
+    const fast = dy > 30 && dy / Math.max(1, performance.now() - t0) > 0.5;
+    if (e.type === 'pointerup' && (dy > panel.offsetHeight * 0.3 || fast)) { closeModelPicker({ restoreFocus: true }); return; }
+    panel.style.transition = 'transform .18s ease';
+    panel.style.transform = '';
+  };
+  grip.addEventListener('pointerup', endDrag);
+  grip.addEventListener('pointercancel', endDrag);
 
   document.body.appendChild(root);
   mpOpen = root;
+  mpSetBackgroundInert(true);
   // Si el cuadro de texto se mueve (p. ej. al pasar del inicio a la conversación), el selector lo sigue
   let lastAnchor = '';
   const follow = () => {
@@ -4108,7 +4317,8 @@ function openModelPicker() {
   requestAnimationFrame(follow);
   btnModelTrigger?.setAttribute('aria-expanded', 'true');
   draw();
-  if (!mobileQuery.matches) search.focus();
+  // Foco inicial en el panel; en escritorio directamente en la búsqueda (en móvil abriría el teclado)
+  if (!mobileQuery.matches) search.focus(); else panel.focus({ preventScroll: true });
   list.querySelector('.mp2-row.selected')?.scrollIntoView({ block: 'nearest' });
 }
 
@@ -4164,11 +4374,16 @@ function shortPathName(p) {
 }
 
 // --- Inicio vs. conversación ------------------------------------------------
+
 function syncEmptyState() {
   const empty = emptyState.style.display !== 'none';
   mainApp.classList.toggle('main-app-empty', empty);
   mainApp.classList.toggle('is-chat', !empty);
-  promptInput.placeholder = empty ? (activeProjectName ? `Nuevo chat en ${activeProjectName}` : '¿En qué puedo ayudarte hoy?') : 'Responde a Blue…';
+  if (empty) {
+    const ctx = document.getElementById('empty-context-name');
+    if (ctx) ctx.textContent = activeProjectName || (inputWsName?.textContent?.trim() !== 'Proyecto' && inputWsName?.textContent?.trim()) || 'Sin carpeta';
+  }
+  promptInput.placeholder = empty ? (activeProjectName ? `Nuevo chat en ${activeProjectName}` : PROMPT_PLACEHOLDER) : 'Responde a Blue…';
   updateTopTitle();
 }
 
@@ -5120,6 +5335,16 @@ function setupShell() {
   // Proyecto, estilo y usuario
   bindDropdown('dropdown-project', 'input-ws-pill', renderProjectMenu);
   document.getElementById('btn-project-browse')?.addEventListener('click', openWorkspaceModal);
+  // Línea de contexto del inicio: sigue a la carpeta activa del cuadro de texto
+  if (inputWsName) new MutationObserver(syncEmptyState).observe(inputWsName, { childList: true, characterData: true, subtree: true });
+  // Acciones rápidas del inicio
+  document.getElementById('empty-actions')?.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-empty]');
+    if (!b) return;
+    if (b.dataset.empty === 'continue') { if (incognitoMode) setIncognito(false); promptInput.focus(); }
+    else if (b.dataset.empty === 'incognito') { setIncognito(true); promptInput.focus(); }
+    else if (b.dataset.empty === 'folder') openWorkspaceModal();
+  });
 
   bindDropdown('dropdown-output', 'btn-output-trigger');
   document.querySelectorAll('.output-option').forEach(opt => {
@@ -5199,6 +5424,29 @@ function setupShell() {
   });
 }
 
+// --- Sesión de la cuenta de Claude del servidor -------------------------------
+// El servidor la renueva solo; este aviso sale únicamente si no ha podido (hay que volver a iniciar sesión)
+let claudeAuthNoticeHiddenAt = 0;
+
+function applyClaudeAuthNotice(notice) {
+  const banner = document.getElementById('claude-auth-banner');
+  const text = document.getElementById('claude-auth-banner-text');
+  if (!banner || !text) return;
+  if (!notice || appMode === 'Client' || (notice.at && notice.at === claudeAuthNoticeHiddenAt)) {
+    banner.hidden = true;
+    return;
+  }
+  text.textContent = isAdminUser()
+    ? notice.message
+    : 'La cuenta de Claude del servidor necesita que un administrador vuelva a iniciar sesión. Mientras tanto, los modelos de Claude no responderán.';
+  banner.hidden = false;
+  const close = document.getElementById('btn-claude-auth-banner-close');
+  if (close) close.onclick = () => {
+    claudeAuthNoticeHiddenAt = notice.at || 0;
+    banner.hidden = true;
+  };
+}
+
 // --- Usuario actual (rol y permisos) -------------------------------------------
 function isAdminUser() {
   return !currentUser || currentUser.role === 'admin';
@@ -5206,6 +5454,7 @@ function isAdminUser() {
 
 function applyCurrentUser(user) {
   currentUser = user;
+  renderCodexAuthNotice();
   updateGreeting();
   if (user.username && user.username !== currentUsername) {
     setCurrentUsername(user.username);
@@ -5223,6 +5472,7 @@ function applyCurrentUser(user) {
   const recovery = document.getElementById('security-recovery-hint');
   if (recovery && !admin) recovery.textContent = 'Si la olvidas, pídele al administrador que te ponga una nueva.';
   applyAllowedModes();
+  geminiAuthUI.syncFromStatus();
 }
 
 // --- Permisos de herramientas ---------------------------------------------------

@@ -3875,6 +3875,7 @@ kbd {
   background: transparent;
   color: var(--muted);
   opacity: 0;
+  cursor: pointer;
   transition: opacity .12s, color .12s, background-color .12s;
 }
 .mp2-fav .mp2-star-ic { width: 15px; height: 15px; }

@@ -3966,10 +3966,17 @@ function mpChoose(m) {
   return true;
 }
 
+// Mientras el selector está abierto el resto de la app no es operable ni aparece en el árbol de accesibilidad
+function mpSetBackgroundInert(on) {
+  const app = document.getElementById('main-app');
+  if (app) app.inert = on;
+}
+
 function closeModelPicker() {
   if (!mpOpen) return;
   mpOpen.remove();
   mpOpen = null;
+  mpSetBackgroundInert(false);
   btnModelTrigger?.setAttribute('aria-expanded', 'false');
   // Devolver el foco al botón; en móvil sin abrir el teclado (no es un campo de texto)
   btnModelTrigger?.focus({ preventScroll: true });
@@ -3993,9 +4000,10 @@ function openModelPicker() {
       <div class="mp2-grip" aria-hidden="true"></div>
       <nav class="mp2-rail" aria-label="Proveedores"></nav>
       <div class="mp2-main">
-        <label class="mp2-search"><svg><use href="#i-search"/></svg><input type="text" placeholder="Buscar modelos…" aria-label="Buscar modelos"></label>
+        <label class="mp2-search"><svg><use href="#i-search"/></svg><input type="text" role="combobox" aria-expanded="true" aria-controls="mp2-list" aria-autocomplete="list" aria-haspopup="listbox" aria-describedby="mp2-hint" placeholder="Buscar modelos…" aria-label="Buscar modelos" autocomplete="off"></label>
+        <span class="sr-only" id="mp2-hint">Flechas arriba y abajo para moverte por la lista, Intro para elegir, Mayús más Intro para marcar o quitar favorito.</span>
         <div class="mp2-engine" hidden></div>
-        <div class="mp2-list" role="listbox"></div>
+        <div class="mp2-list" id="mp2-list" role="listbox" aria-label="Modelos"></div>
       </div>
       <aside class="mp2-effort"></aside>
       <footer class="mp2-foot${isAdminUser() ? '' : ' no-admin'}">
@@ -4020,8 +4028,8 @@ function openModelPicker() {
 
   const drawRail = () => {
     const searching = !!search.value.trim();
-    rail.innerHTML = [`<button type="button" class="mp2-tab${tab === 'fav' && !searching ? ' on' : ''}" data-tab="fav" title="Favoritos">${MP_STAR}</button>`,
-      ...providers.map(p => `<button type="button" class="mp2-tab${tab === p.id && !searching ? ' on' : ''}${mpConnected(p.id) ? '' : ' off'}" data-tab="${p.id}" title="${escapeHtml(p.label)}${mpConnected(p.id) ? '' : ' · sin conectar'}">${mpIcon(p.icon)}</button>`)].join('');
+    rail.innerHTML = [`<button type="button" class="mp2-tab${tab === 'fav' && !searching ? ' on' : ''}" data-tab="fav" title="Favoritos" aria-label="Favoritos" aria-pressed="${tab === 'fav' && !searching}">${MP_STAR}</button>`,
+      ...providers.map(p => `<button type="button" class="mp2-tab${tab === p.id && !searching ? ' on' : ''}${mpConnected(p.id) ? '' : ' off'}" data-tab="${p.id}" title="${escapeHtml(p.label)}${mpConnected(p.id) ? '' : ' · sin conectar'}" aria-label="${escapeHtml(p.label)}${mpConnected(p.id) ? '' : ' (sin conectar)'}" aria-pressed="${tab === p.id && !searching}">${mpIcon(p.icon)}</button>`)].join('');
   };
 
   const drawEngine = () => {
@@ -4029,14 +4037,15 @@ function openModelPicker() {
     const show = tab === 'gemini' && !search.value.trim() && Array.isArray(status?.backends) && status.backends.length > 1;
     engine.hidden = !show;
     if (!show) return;
-    engine.innerHTML = `<span>Motor</span>${status.backends.map(b => `<button type="button" class="mp2-seg${status.backend === b ? ' on' : ''}" data-backend="${b}">${escapeHtml(GEMINI_BACKEND_LABELS[b] || b)}</button>`).join('')}`;
+    engine.innerHTML = `<span>Motor</span>${status.backends.map(b => `<button type="button" class="mp2-seg${status.backend === b ? ' on' : ''}" data-backend="${b}" aria-pressed="${status.backend === b}">${escapeHtml(GEMINI_BACKEND_LABELS[b] || b)}</button>`).join('')}`;
   };
 
   const drawList = () => {
     const models = visible();
     const fav = mpFavorites();
     if (!models.length) {
-      list.innerHTML = `<div class="mp2-empty">${search.value.trim() ? 'Ningún modelo coincide' : tab === 'fav' ? 'Marca modelos con la estrella para tenerlos aquí (y elegirlos con Ctrl+1…9)' : 'No hay modelos'}</div>`;
+      list.innerHTML = `<div class="mp2-empty" role="status">${search.value.trim() ? 'Ningún modelo coincide' : tab === 'fav' ? 'Marca modelos con la estrella para tenerlos aquí (y elegirlos con Ctrl+1…9)' : 'No hay modelos'}</div>`;
+      search.removeAttribute('aria-activedescendant');
       return;
     }
     if (active >= models.length) active = models.length - 1;
@@ -4047,29 +4056,32 @@ function openModelPicker() {
       const on = mpConnected(provider);
       const sel = m.id === selectedModel;
       const sub = m.tag && provider === 'other' ? `<span class="mp2-tag">${escapeHtml(m.tag)}</span>` : '';
-      return `<div class="mp2-row${sel ? ' selected' : ''}${i === active ? ' active' : ''}${on ? '' : ' off'}" role="option" aria-selected="${sel}" data-id="${escapeHtml(m.id)}">
+      return `<div class="mp2-row${sel ? ' selected' : ''}${i === active ? ' active' : ''}${on ? '' : ' off'}" id="mp2-opt-${i}" role="option" aria-selected="${sel}" data-id="${escapeHtml(m.id)}">
         ${mpIcon(prov.icon)}
         <span class="mp2-name">${escapeHtml(shortModelName(m.name))}</span>${sub}
         ${on ? '' : '<span class="mp2-warn">sin conectar</span>'}
-        ${sel ? '<svg class="mp2-check"><use href="#i-check"/></svg>' : ''}
+        ${fi >= 0 ? '<span class="sr-only">, favorito</span>' : ''}
+        ${sel ? '<svg class="mp2-check" aria-hidden="true"><use href="#i-check"/></svg>' : ''}
         <span class="mp2-grow"></span>
-        ${fi >= 0 && fi < 9 ? `<kbd class="mp2-kbd">Ctrl+${fi + 1}</kbd>` : ''}
-        <button type="button" class="mp2-fav${fi >= 0 ? ' on' : ''}" data-fav="${escapeHtml(m.id)}" title="${fi >= 0 ? 'Quitar de favoritos' : 'Añadir a favoritos'}">${MP_STAR}</button>
+        ${fi >= 0 && fi < 9 ? `<kbd class="mp2-kbd" aria-hidden="true">Ctrl+${fi + 1}</kbd>` : ''}
+        <span class="mp2-fav${fi >= 0 ? ' on' : ''}" data-fav="${escapeHtml(m.id)}" aria-hidden="true" title="${fi >= 0 ? 'Quitar de favoritos' : 'Añadir a favoritos'}">${MP_STAR}</span>
       </div>`;
     }).join('');
+    if (active >= 0) search.setAttribute('aria-activedescendant', `mp2-opt-${active}`);
+    else search.removeAttribute('aria-activedescendant');
   };
 
   const drawEffort = () => {
     const levels = effortLevelsFor(selectedModel);
     const info = getModelInfo(selectedModel) || {};
     if (!levels.length) {
-      effort.innerHTML = `<div class="mp2-group"><div class="mp2-eff-head"><span>Razonamiento</span><span class="mp2-eff-model">${escapeHtml(shortModelName(info.name || selectedModel))}</span></div><div class="mp2-opts"><div class="mp2-empty">No admite niveles</div></div></div>`;
+      effort.innerHTML = `<div class="mp2-group" role="group" aria-labelledby="mp2-eff-label"><div class="mp2-eff-head"><span id="mp2-eff-label">Razonamiento</span><span class="mp2-eff-model">${escapeHtml(shortModelName(info.name || selectedModel))}</span></div><div class="mp2-opts"><div class="mp2-empty">No admite niveles</div></div></div>`;
       return;
     }
     const current = effectiveEffort() || 'auto';
-    effort.innerHTML = `<div class="mp2-group"><div class="mp2-eff-head"><span>Razonamiento</span><span class="mp2-eff-model">${escapeHtml(shortModelName(info.name || selectedModel))}</span></div><div class="mp2-opts">` +
+    effort.innerHTML = `<div class="mp2-group" role="group" aria-labelledby="mp2-eff-label"><div class="mp2-eff-head"><span id="mp2-eff-label">Razonamiento</span><span class="mp2-eff-model">${escapeHtml(shortModelName(info.name || selectedModel))}</span></div><div class="mp2-opts">` +
       EFFORT_OPTIONS.filter(o => o.value === 'auto' || levels.includes(o.value)).map(o =>
-        `<button type="button" class="mp2-eff${o.value === current ? ' on' : ''}" data-effort="${o.value}" title="${escapeHtml(o.desc)}"><span>${o.label}</span>${o.value === current ? '<svg class="mp2-check"><use href="#i-check"/></svg>' : ''}</button>`).join('') + '</div></div>';
+        `<button type="button" class="mp2-eff${o.value === current ? ' on' : ''}" data-effort="${o.value}" title="${escapeHtml(o.desc)}" aria-pressed="${o.value === current}"><span>${o.label}</span>${o.value === current ? '<svg class="mp2-check" aria-hidden="true"><use href="#i-check"/></svg>' : ''}</button>`).join('') + '</div></div>';
   };
 
   // Modo de ejecución, junto al razonamiento: todo se elige desde el mismo selector
@@ -4078,9 +4090,9 @@ function openModelPicker() {
     const current = permissionMode ? permissionMode.value : 'auto';
     const modes = ['auto', 'acceptEdits', 'manual', 'plan'].filter(v => !Array.isArray(allowed) || !allowed.length || allowed.includes(v));
     const desc = { auto: 'De principio a fin, sin preguntar', acceptEdits: 'Edita solo; pide permiso para comandos', manual: 'Confirma cada acción', plan: 'Propone un plan antes de tocar nada' };
-    effort.insertAdjacentHTML('beforeend', `<div class="mp2-group mp2-mode-group"><div class="mp2-eff-head mp2-mode-head"><span>Modo</span></div><div class="mp2-opts">` + modes.map(v => {
+    effort.insertAdjacentHTML('beforeend', `<div class="mp2-group mp2-mode-group" role="group" aria-labelledby="mp2-mode-label"><div class="mp2-eff-head mp2-mode-head"><span id="mp2-mode-label">Modo</span></div><div class="mp2-opts">` + modes.map(v => {
       const info = EXECUTION_MODES[v];
-      return `<button type="button" class="mp2-eff mp2-mode${v === current ? ' on' : ''}" data-mode="${v}" title="${escapeHtml(desc[v])}"><span class="mp2-mode-ic">${info.icon}</span><span>${escapeHtml(info.label)}</span>${v === current ? '<svg class="mp2-check"><use href="#i-check"/></svg>' : ''}</button>`;
+      return `<button type="button" class="mp2-eff mp2-mode${v === current ? ' on' : ''}" data-mode="${v}" title="${escapeHtml(desc[v])}" aria-pressed="${v === current}"><span class="mp2-mode-ic" aria-hidden="true">${info.icon}</span><span>${escapeHtml(info.label)}</span>${v === current ? '<svg class="mp2-check" aria-hidden="true"><use href="#i-check"/></svg>' : ''}</button>`;
     }).join('') + '</div></div>');
   };
 
@@ -4137,6 +4149,11 @@ function openModelPicker() {
     const rows = visible();
     if (e.key === 'ArrowDown') { e.preventDefault(); active = Math.min(rows.length - 1, active + 1); drawList(); list.querySelector('.mp2-row.active')?.scrollIntoView({ block: 'nearest' }); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); active = Math.max(0, active - 1); drawList(); list.querySelector('.mp2-row.active')?.scrollIntoView({ block: 'nearest' }); }
+    else if (e.key === 'Enter' && e.shiftKey) {
+      e.preventDefault();
+      const m = rows[active >= 0 ? active : 0];
+      if (m) { mpToggleFavorite(m.id); drawList(); }
+    }
     else if (e.key === 'Enter') { e.preventDefault(); const m = rows[active >= 0 ? active : 0]; if (m && mpChoose(m)) closeModelPicker(); }
     else if (e.key === 'Escape') { e.preventDefault(); closeModelPicker(); }
   });
@@ -4154,6 +4171,7 @@ function openModelPicker() {
 
   document.body.appendChild(root);
   mpOpen = root;
+  mpSetBackgroundInert(true);
   // Si el cuadro de texto se mueve (p. ej. al pasar del inicio a la conversación), el selector lo sigue
   let lastAnchor = '';
   const follow = () => {

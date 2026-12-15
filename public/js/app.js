@@ -3702,7 +3702,7 @@ function updateModelTrigger() {
   const modelIcon = document.getElementById('current-model-icon');
   if (modelIcon) {
     const provider = info?.provider || 'claude';
-    const icon = { claude: 'claude', codex: 'openai', gemini: 'gemini' }[provider] || 'spark';
+    const icon = { claude: 'claude', codex: 'openai', gemini: 'gemini', ollama: 'dino' }[provider] || 'dino';
     modelIcon.querySelector('use')?.setAttribute('href', `#i-${icon}`);
     btnModelTrigger?.setAttribute('data-provider', provider);
   }
@@ -3996,7 +3996,8 @@ const MP_PROVIDERS = [
   { id: 'codex', label: 'ChatGPT', icon: 'openai' },
   { id: 'claude', label: 'Claude', icon: 'claude' },
   { id: 'gemini', label: 'Gemini', icon: 'gemini' },
-  { id: 'other', label: 'Otros', icon: 'spark' }
+  { id: 'ollama', label: 'Local', icon: 'dino' },
+  { id: 'other', label: 'Otros', icon: 'dino' }
 ];
 const MP_STAR = '<svg viewBox="0 0 24 24" class="mp2-star-ic"><path d="M12 3.6l2.5 5.2 5.7.8-4.1 4 1 5.7L12 16.6l-5.1 2.7 1-5.7-4.1-4 5.7-.8z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>';
 let mpOpen = null;
@@ -4006,7 +4007,7 @@ function mpProviderOf(m) {
   return MP_PROVIDERS.some(x => x.id === p) ? p : 'other';
 }
 function mpConnected(provider) {
-  if (provider === 'claude' || provider === 'other') return true;
+  if (provider === 'claude' || provider === 'ollama' || provider === 'other') return true;
   if (provider === 'codex' && providersStatus.codex?.reconnectRequired) return false;
   return !!providersStatus?.[provider]?.loggedIn;
 }
@@ -4956,7 +4957,7 @@ function tightestPlanWindow() {
     .find(win => win.key === 'session' || win.percent >= 100) || (data.weekly ? { key: 'weekly', ...data.weekly } : null);
 }
 
-const PROVIDER_ICONS = { claude: 'claude', codex: 'openai', gemini: 'gemini' };
+const PROVIDER_ICONS = { claude: 'claude', codex: 'openai', gemini: 'gemini', ollama: 'dino' };
 
 // Ventana de cuota que se muestra en el chip de un proveedor (misma regla que la de Claude)
 function tightestWindow(quota) {

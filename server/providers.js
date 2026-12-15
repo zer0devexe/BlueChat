@@ -10,12 +10,14 @@ import { getGeminiAuthState, onGeminiAuthChange } from './geminiAuth.js';
 import { geminiPackageDir } from './toolsManager.js';
 import { executeAgyTask, getAgyBinary, hasAgy, probeAgyAuth } from './agyRunner.js';
 import { readCodexCatalog } from './codexCatalog.js';
+import { executeOllamaTask, ollamaModels } from './ollamaRunner.js';
 
 // Proveedores: cada uno usa la suscripción de su CLI oficial (Claude Code, Codex, Gemini CLI)
 export const PROVIDERS = {
   claude: { name: 'Claude', cli: 'Claude Code' },
   codex: { name: 'ChatGPT', cli: 'Codex' },
-  gemini: { name: 'Gemini', get cli() { return useAgy() ? 'Antigravity CLI' : 'Gemini CLI'; } }
+  gemini: { name: 'Gemini', get cli() { return useAgy() ? 'Antigravity CLI' : 'Gemini CLI'; } },
+  ollama: { name: 'MedGemma', cli: 'Ollama' }
 };
 
 // Gemini se puede usar con Antigravity CLI (suscripción de Google AI) o con Gemini CLI.
@@ -51,6 +53,7 @@ export function setGeminiBackend(backend) {
  */
 export function providerOf(modelId) {
   const id = String(modelId || '').toLowerCase();
+  if (id.startsWith('ollama:')) return 'ollama';
   if (id.startsWith('agy:')) return 'gemini';
   if (/^(gpt|o\d|codex)/.test(id)) return 'codex';
   if (id.includes('gemini')) return 'gemini';
@@ -336,7 +339,7 @@ export async function refreshProviderCatalogs() {
  * Modelos de ChatGPT y Gemini que se añaden al catálogo de Claude
  */
 export function getProviderModels() {
-  return [...codexModels(), ...geminiModels()];
+  return [...codexModels(), ...geminiModels(), ...ollamaModels()];
 }
 
 // --------------------------------------------------------------------------
@@ -413,6 +416,7 @@ export function getProvidersStatus() {
 // Ejecutar con el proveedor del modelo
 // --------------------------------------------------------------------------
 export function executeWithProvider(provider, options) {
+  if (provider === 'ollama') return executeOllamaTask(options);
   if (provider === 'codex') return executeCodexTask(options);
   if (provider === 'gemini') return (useAgy() || options.model?.startsWith('agy:')) ? executeAgyTask(options) : executeGeminiTask(options);
   return executeTask(options);

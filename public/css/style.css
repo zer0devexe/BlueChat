@@ -3826,7 +3826,7 @@ kbd {
   background: var(--accent);
 }
 .mp2-tab.off { opacity: 0.45; }
-.mp2-tab .mp2-pic, .mp2-tab .mp2-star-ic { width: 17px; height: 17px; }
+.mp2-tab .mp2-pic, .mp2-tab .mp2-star-ic { width: 22px; height: 22px; }
 .mp2-main { grid-area: main; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .mp2-search {
   display: flex;
@@ -3859,7 +3859,7 @@ kbd {
 .mp2-row:hover, .mp2-row.active { background: var(--hover); color: var(--text); }
 .mp2-row.selected { color: var(--text); }
 .mp2-row.off { opacity: 0.5; }
-.mp2-row .mp2-pic { width: 15px; height: 15px; color: var(--text-2); flex-shrink: 0; }
+.mp2-row .mp2-pic { width: 18px; height: 18px; color: var(--text-2); flex-shrink: 0; }
 .mp2-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .mp2-tag, .mp2-warn { font-size: 0.72rem; color: var(--muted); white-space: nowrap; }
 .mp2-grow { flex: 1; }
@@ -6379,16 +6379,16 @@ img.server-dot-betachat { background: #0b1220; filter: hue-rotate(60deg) saturat
 /* Chip de modelo con el icono del proveedor */
 .input-card .model-trigger-icon {
   display: grid;
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   border-radius: 0;
   border: none;
   background: transparent !important;
 }
 
 .input-card .model-trigger-icon svg {
-  width: 15px;
-  height: 15px;
+  width: 18px;
+  height: 18px;
 }
 
 .input-card .model-selector-btn {

@@ -8,5 +8,8 @@ reviews:
   auto_review:
     enabled: true
     drafts: false
+    auto_incremental_review: false
+    ignore_usernames: ["dependabot[bot]"]
+    ignore_title_keywords: ["chore(deps)", "ci: Bump"]
 chat:
   auto_reply: true

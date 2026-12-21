@@ -2,6 +2,7 @@ import { spawn } from 'child_process';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
+import { setTimeout as delay } from 'node:timers/promises';
 import { ensureCodexAuth, getCodexBinary, markCodexReconnectRequired, readCodexAuth } from './codexAuth.js';
 import { activeProcesses, writeTempAttachments, removeTempDir, releaseProcess } from './claudeRunner.js';
 
@@ -21,6 +22,11 @@ const UNAUTHORIZED = /\b(?:401\s+Unauthorized|(?:HTTP|status(?: code)?)\s*[:=]?\
 const AUTH_FAILURE = /not logged in|login required|invalid_grant|token[_ ](?:expired|revoked|reused|invalidated)|(?:access|refresh)[ _]token[^\n]{0,80}(?:expired|revoked|already used|could not be refreshed)/i;
 const isAuthError = message => UNAUTHORIZED.test(message) || AUTH_FAILURE.test(message);
 const RECONNECT_MESSAGE = 'Reconecta ChatGPT. El administrador debe volver a iniciar sesión desde Cuenta → Clave y modo.';
+const THREAD_BUSY = /thread-store conflict|already has an active writer/i;
+const THREAD_BUSY_MESSAGE = 'Codex aún está cerrando esta conversación o la tiene abierta en otra instancia. Espera unos segundos y vuelve a enviar el mensaje.';
+const THREAD_RETRY_DELAYS = [250, 500, 1000, 2000, 4000, 8000];
+// El hueco de usuario se libera al cancelar, pero Codex conserva la escritura hasta cerrar.
+const threadWriters = new Set();
 
 /**
  * Ejecutar una tarea con Codex CLI (suscripción de ChatGPT). Emite los mismos eventos que el runner de Claude.
@@ -85,26 +91,60 @@ export function executeCodexTask({
   const task = {
     child: null,
     get pid() { return this.child?.pid; },
-    kill(signal) { return this.child?.kill(signal); }
+    kill(signal) { return this.child?.kill(signal); },
+    onCancel() {
+      const child = this.child;
+      if (!child?.pid || process.platform === 'win32') return;
+      // Si SIGTERM no logra cerrar Codex, terminar únicamente su grupo de procesos.
+      const timeout = setTimeout(() => {
+        if (this.child !== child || child.exitCode !== null || child.signalCode !== null) return;
+        try { process.kill(-child.pid, 'SIGKILL'); }
+        catch { try { child.kill('SIGKILL'); } catch {} }
+      }, 3000);
+      timeout.unref();
+      child.once('close', () => clearTimeout(timeout));
+    }
   };
   activeProcesses.set(owner, task);
   onEvent({ type: 'system_start', taskId, model: model || 'codex', workspace: targetDir, timestamp: Date.now() });
 
   let accumulatedText = '';
 
-  const attempt = (resumeId, input, retry = false) => {
+  const attempt = async (resumeId, input, retry = false) => {
     let firstDelta = true;
-    return runCodexAttempt({ args, images, env, targetDir, resumeId, input, retry, task, owner, onEvent: event => {
-      if (event.type === 'text_delta') {
-        if (firstDelta && accumulatedText) {
-          accumulatedText += '\n\n';
-          onEvent({ ...event, text: '\n\n' });
+    for (let index = 0; index <= THREAD_RETRY_DELAYS.length; index++) {
+      if (activeProcesses.get(owner) !== task) return { message: 'Tarea cancelada' };
+      if (!resumeId || !threadWriters.has(resumeId)) {
+        const lockedThreads = new Set();
+        const lockThread = id => {
+          if (id && !threadWriters.has(id)) {
+            threadWriters.add(id);
+            lockedThreads.add(id);
+          }
+        };
+        lockThread(resumeId);
+        let result;
+        try {
+          result = await runCodexAttempt({ args, images, env, targetDir, resumeId, input, retry, task, owner, onThread: lockThread, onEvent: event => {
+            if (event.type === 'text_delta') {
+              if (firstDelta && accumulatedText) {
+                accumulatedText += '\n\n';
+                onEvent({ ...event, text: '\n\n' });
+              }
+              firstDelta = false;
+              accumulatedText += event.text;
+            }
+            onEvent(event);
+          } });
+        } finally {
+          for (const id of lockedThreads) threadWriters.delete(id);
         }
-        firstDelta = false;
-        accumulatedText += event.text;
+        if (activeProcesses.get(owner) !== task) return { ...result, success: false, message: 'Tarea cancelada' };
+        if (!result.threadBusy) return result;
       }
-      onEvent(event);
-    } });
+      if (index < THREAD_RETRY_DELAYS.length) await delay(THREAD_RETRY_DELAYS[index]);
+    }
+    return { sessionId: resumeId || null, message: THREAD_BUSY_MESSAGE };
   };
 
   async function run() {
@@ -133,7 +173,7 @@ export function executeCodexTask({
     return retry;
   }
 
-  const finish = ({ authError, didWork, ...result }) => {
+  const finish = ({ authError, didWork, threadBusy, ...result }) => {
     releaseProcess(owner, task);
     removeTempDir(temp?.dir);
     const details = { ...result, sessionId: result.sessionId || sessionId || null, text: accumulatedText };
@@ -149,7 +189,7 @@ export function executeCodexTask({
   return { taskId, sessionId: sessionId || null };
 }
 
-function runCodexAttempt({ args, images, env, targetDir, resumeId, input, retry, task, owner, onEvent }) {
+function runCodexAttempt({ args, images, env, targetDir, resumeId, input, retry, task, owner, onThread, onEvent }) {
   const imageArgs = images.flatMap(img => ['-i', img]);
   // En exec, --image acepta varios valores y consumiría los argumentos posicionales.
   // En resume, las imágenes pertenecen al subcomando.
@@ -165,6 +205,7 @@ function runCodexAttempt({ args, images, env, targetDir, resumeId, input, retry,
   task.child = child;
   let capturedSessionId = resumeId || null;
   let didWork = false;
+  let turnStarted = false;
   let accumulatedText = '';
   let accumulatedStderr = '';
   let failure = null;
@@ -248,6 +289,9 @@ function runCodexAttempt({ args, images, env, targetDir, resumeId, input, retry,
       try { event = JSON.parse(line); } catch { continue; }
       if (event.type === 'thread.started' && event.thread_id) {
         capturedSessionId = event.thread_id;
+        onThread(capturedSessionId);
+      } else if (event.type === 'turn.started') {
+        turnStarted = true;
       } else if (event.type === 'item.started' || event.type === 'item.updated' || event.type === 'item.completed') {
         handleItem(event.type, event.item);
       } else if (event.type === 'turn.completed') {
@@ -274,6 +318,8 @@ function runCodexAttempt({ args, images, env, targetDir, resumeId, input, retry,
       const details = { exitCode: code, sessionId: capturedSessionId, didWork };
       if (code === 0 && !failure) {
         resolve({ ...details, success: true, result: usage ? { usage } : null });
+      } else if (THREAD_BUSY.test([failure, accumulatedStderr].join('\n'))) {
+        resolve({ ...details, threadBusy: !turnStarted && !didWork, message: THREAD_BUSY_MESSAGE });
       } else if (authFailure || isAuthError(accumulatedStderr)) {
         resolve({ ...details, authError: true, message: RECONNECT_MESSAGE });
       } else {

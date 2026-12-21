@@ -39,6 +39,20 @@ if (process.argv[2] === 'app-server') {
   process.stdin.on('end', () => {
     const resume = process.argv.indexOf('resume');
     trace(resume < 0 ? 'exec' : 'resume ' + process.argv[resume + 1]);
+    const attempts = fs.readFileSync(path.join(dir, 'trace'), 'utf8').trim().split('\n').length;
+    if ((mode === 'busyOnce' && attempts === 1) || mode === 'busyAfterStart') {
+      if (mode === 'busyAfterStart') send({ type: 'turn.started' });
+      console.error('thread-store conflict: thread fixture-session already has an active writer');
+      process.exitCode = 1;
+      return;
+    }
+    if (['slowClose', 'stuckClose'].includes(mode) && attempts === 1) {
+      // El CLI sigue cerrando su almacenamiento durante un instante tras SIGTERM.
+      process.on('SIGTERM', () => { if (mode === 'slowClose') setTimeout(() => process.exit(0), 400); });
+      fs.writeFileSync(path.join(dir, 'slow-ready'), '');
+      setTimeout(() => process.exit(0), 10000);
+      return;
+    }
     send({ type: 'thread.started', thread_id: 'fixture-session' });
     const expired = mode === 'always401' || (mode === 'first401' && resume < 0);
     if (expired) {
@@ -93,9 +107,9 @@ test('renueva la sesión de Codex y se recupera de errores de autenticación', {
     await fs.writeFile(path.join(dir, 'mode'), mode);
     await fs.writeFile(traceFile, '');
   }
-  function run(owner = 'admin') {
+  function run(owner = 'admin', sessionId = null) {
     return new Promise(resolve => executeCodexTask({
-      owner, workspace: dir, prompt: 'Tarea de prueba', model: 'gpt-test',
+      owner, sessionId, workspace: dir, prompt: 'Tarea de prueba', model: 'gpt-test',
       onEvent() {}, onDone: resolve, onError: resolve
     }));
   }
@@ -126,6 +140,58 @@ test('renueva la sesión de Codex y se recupera de errores de autenticación', {
     const result = await run();
     assert.equal(result.text, 'Listo');
     assert.deepEqual(await trace(), ['exec', 'refresh', 'resume fixture-session']);
+  });
+
+  await t.test('reintenta la misma sesión si Codex aún conserva un escritor al reanudar', async () => {
+    await prepare('busyOnce');
+    const result = await run('admin', 'fixture-session');
+    assert.equal(result.success, true);
+    assert.equal(result.sessionId, 'fixture-session');
+    assert.equal(result.text, 'Listo');
+    assert.deepEqual(await trace(), ['resume fixture-session', 'resume fixture-session']);
+  });
+
+  await t.test('no repite un turno que ya había comenzado', async () => {
+    await prepare('busyAfterStart');
+    const result = await run('admin', 'fixture-session');
+    assert.equal(result.success, false);
+    assert.match(result.message, /Codex aún está cerrando/);
+    assert.deepEqual(await trace(), ['resume fixture-session']);
+  });
+
+  await t.test('espera al cierre del escritor anterior antes de reanudar tras cancelar', async () => {
+    await prepare('slowClose');
+    const first = run('admin', 'fixture-session');
+    const marker = path.join(dir, 'slow-ready');
+    for (let i = 0; i < 100; i++) {
+      try { await fs.access(marker); break; } catch { await new Promise(resolve => setTimeout(resolve, 20)); }
+    }
+    await fs.access(marker);
+    assert.equal(cancelActiveTask('admin').canceled, true);
+    const second = run('admin', 'fixture-session');
+    await new Promise(resolve => setTimeout(resolve, 150));
+    assert.deepEqual(await trace(), ['resume fixture-session']);
+    assert.match((await first).message, /cancelada/);
+    assert.equal((await second).success, true);
+    assert.deepEqual(await trace(), ['resume fixture-session', 'resume fixture-session']);
+  });
+
+  await t.test('termina el proceso cancelado si no responde a SIGTERM', async () => {
+    await prepare('stuckClose');
+    const marker = path.join(dir, 'slow-ready');
+    await fs.rm(marker, { force: true });
+    const first = run('admin', 'fixture-session');
+    for (let i = 0; i < 100; i++) {
+      try { await fs.access(marker); break; } catch { await new Promise(resolve => setTimeout(resolve, 20)); }
+    }
+    await fs.access(marker);
+    assert.equal(cancelActiveTask('admin').canceled, true);
+    const second = run('admin', 'fixture-session');
+    const start = Date.now();
+    assert.match((await first).message, /cancelada/);
+    assert.ok(Date.now() - start < 6000);
+    assert.equal((await second).success, true);
+    assert.deepEqual(await trace(), ['resume fixture-session', 'resume fixture-session']);
   });
 
   await t.test('respeta el turno que Codex recupera por sí mismo', async () => {

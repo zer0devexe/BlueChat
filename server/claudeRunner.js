@@ -770,6 +770,7 @@ export function releaseProcess(owner, child) {
 
 // Terminar un proceso y sus hijos
 function killProcess(proc) {
+  proc.onCancel?.();
   // Tarea esperando a que se renueve la sesión de Claude: no hay proceso que matar
   if (!proc.pid) {
     proc.kill?.('SIGTERM');

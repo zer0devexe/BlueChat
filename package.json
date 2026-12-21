@@ -1,6 +1,6 @@
 {
   "name": "bluechat",
-  "version": "2.13.1",
+  "version": "2.13.2",
   "description": "Orquestador de agentes con web y app móvil",
   "main": "server/index.js",
   "type": "module",

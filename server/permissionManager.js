@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 
 // Peticiones de permiso de Claude Code a la espera de que el usuario responda desde la web
 const PERMISSION_TIMEOUT_MS = 10 * 60 * 1000;
@@ -23,9 +25,9 @@ export function setPermissionNotifier(fn) {
  * ({ behavior: 'allow' | 'deny', ... }) o null para preguntar como siempre. Lo usa el revisor
  * del orquestador, que trabaja sin nadie delante y solo puede leer.
  */
-export function registerTask({ owner, chatId, check = () => null, auto = null, actions = null }) {
+export function registerTask({ owner, chatId, check = () => null, auto = null, actions = null, secretRoot = null }) {
   const secret = crypto.randomBytes(24).toString('hex');
-  tasks.set(secret, { owner, chatId, check, auto, actions });
+  tasks.set(secret, { owner, chatId, check, auto, actions, secretRoot, secretDir: null });
   return secret;
 }
 
@@ -49,7 +51,12 @@ export async function runTaskAction(secret, name, args) {
  */
 export function unregisterTask(secret) {
   if (!tasks.has(secret)) return;
+  const task = tasks.get(secret);
   tasks.delete(secret);
+  if (task.secretDir) {
+    try { fs.rmSync(task.secretDir, { recursive: true, force: true }); }
+    catch { console.error('No se pudo borrar un directorio temporal de secretos.'); }
+  }
   for (const req of pending.values()) {
     if (req.secret === secret) settle(req, { behavior: 'deny', message: 'La tarea ha terminado.' }, false);
   }
@@ -81,13 +88,22 @@ export function requestPermission(secret, { tool_name, input, tool_use_id }) {
   const tool = String(tool_name || 'Herramienta');
   const toolInput = input && typeof input === 'object' ? input : {};
 
-  const blocked = task.check(tool, toolInput);
+  const sensitive = tool === 'request_secret';
+  if (sensitive && !task.secretRoot) return Promise.resolve({ behavior: 'deny', message: 'Esta tarea no puede solicitar secretos.' });
+  if (sensitive) {
+    if (typeof toolInput.label !== 'string' || !toolInput.label.trim() || toolInput.label.length > 120 ||
+        typeof toolInput.reason !== 'string' || !toolInput.reason.trim() || toolInput.reason.length > 1000) {
+      return Promise.resolve({ behavior: 'deny', message: 'Indica el nombre y el motivo de la solicitud.' });
+    }
+  }
+
+  const blocked = sensitive ? null : task.check(tool, toolInput);
   if (blocked) return Promise.resolve({ behavior: 'deny', message: blocked });
 
-  const automatic = task.auto ? task.auto(tool, toolInput) : null;
+  const automatic = !sensitive && task.auto ? task.auto(tool, toolInput) : null;
   if (automatic) return Promise.resolve(automatic.behavior === 'allow' ? { updatedInput: toolInput, ...automatic } : automatic);
 
-  if (alwaysAllowed.get(task.chatId)?.has(tool)) {
+  if (!sensitive && alwaysAllowed.get(task.chatId)?.has(tool)) {
     return Promise.resolve({ behavior: 'allow', updatedInput: toolInput });
   }
 
@@ -98,7 +114,7 @@ export function requestPermission(secret, { tool_name, input, tool_use_id }) {
       owner: task.owner,
       chatId: task.chatId,
       tool,
-      input: toolInput,
+      input: sensitive ? { label: toolInput.label, reason: toolInput.reason } : toolInput,
       toolUseId: tool_use_id || null,
       createdAt: Date.now(),
       resolve
@@ -114,9 +130,27 @@ export function requestPermission(secret, { tool_name, input, tool_use_id }) {
 /**
  * Respuesta del usuario desde la web. Solo el dueño de la tarea puede responder.
  */
-export function answerPermission(id, username, { allow, always = false, message } = {}) {
+export function answerPermission(id, username, { allow, always = false, message, value } = {}) {
   const req = pending.get(id);
   if (!req || req.owner !== username) return false;
+
+  if (req.tool === 'request_secret') {
+    if (!allow) {
+      settle(req, { behavior: 'deny', message: 'El usuario ha rechazado la solicitud.' }, false);
+      return true;
+    }
+    const task = tasks.get(req.secret);
+    if (!task || typeof value !== 'string' || !value.length || value.length > 65536) return false;
+    try {
+      if (!task.secretDir) task.secretDir = fs.mkdtempSync(path.join(task.secretRoot, '.bluechat-secret-'));
+      const file = path.join(task.secretDir, crypto.randomBytes(16).toString('hex'));
+      fs.writeFileSync(file, value, { mode: 0o600, flag: 'wx' });
+      settle(req, { behavior: 'allow', updatedInput: { path: file } }, true);
+    } catch {
+      settle(req, { behavior: 'deny', message: 'No se pudo guardar el secreto de forma segura.' }, false);
+    }
+    return true;
+  }
 
   if (allow) {
     if (always) {

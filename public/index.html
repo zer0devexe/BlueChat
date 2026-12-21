@@ -1040,6 +1040,27 @@
   </div>
 
   <!-- App Script -->
+  <dialog id="secret-dialog" class="modal-dialog secret-dialog" aria-labelledby="secret-title">
+    <form id="secret-form">
+      <div class="modal-top">
+        <h3 id="secret-title">Dato sensible</h3>
+        <svg class="secret-lock" aria-hidden="true"><use href="#i-lock"/></svg>
+      </div>
+      <div class="modal-body">
+        <p id="secret-reason"></p>
+        <label id="secret-label" for="secret-value"></label>
+        <div class="secret-input-wrap">
+          <input id="secret-value" class="pz-input" type="password" maxlength="65536" required autocomplete="off" spellcheck="false" autocapitalize="off">
+          <button type="button" class="secret-reveal" id="secret-reveal" aria-label="Mostrar valor" aria-pressed="false"><svg><use href="#i-eye"/></svg></button>
+        </div>
+        <p class="pz-hint">Se entrega mediante un archivo privado temporal y no aparece en el historial del chat.</p>
+      </div>
+      <div class="modal-bottom">
+        <button type="button" class="btn-text" id="secret-decline">Rechazar</button>
+        <button type="submit" class="btn-primary-terracotta" id="secret-submit">Enviar de forma segura</button>
+      </div>
+    </form>
+  </dialog>
   <script type="module" src="js/app.js"></script>
 </body>
 </html>

@@ -36,6 +36,7 @@ export function executeCodexTask({
   model,
   attachments,
   effort,
+  permissionBridge,
   onEvent,
   onDone,
   onError
@@ -65,6 +66,17 @@ export function executeCodexTask({
     '-c', 'approval_policy="never"'
   ];
   if (sandbox === 'workspace-write') args.push('-c', 'sandbox_workspace_write.network_access=true');
+  const env = { ...process.env };
+  if (permissionBridge?.secrets) {
+    env.BLUECHAT_PERMISSION_URL = permissionBridge.url;
+    env.BLUECHAT_PERMISSION_SECRET = permissionBridge.secret;
+    env.BLUECHAT_SECRET_ENABLED = '1';
+    args.push('-c', 'mcp_servers.bluechat.command=' + JSON.stringify(process.execPath),
+      '-c', 'mcp_servers.bluechat.args=' + JSON.stringify([path.join(projectRoot, 'server', 'permissionMcp.js')]),
+      '-c', 'mcp_servers.bluechat.env_vars=["BLUECHAT_PERMISSION_URL","BLUECHAT_PERMISSION_SECRET","BLUECHAT_SECRET_ENABLED","ELECTRON_RUN_AS_NODE"]',
+      '-c', 'mcp_servers.bluechat.tool_timeout_sec=660');
+    prompt += '\n\nSi necesitas una contraseña, token, clave API u otro secreto, llama a la herramienta MCP bluechat request_secret. Usa la ruta temporal devuelta directamente sin imprimir su contenido. No solicites secretos por mensaje.';
+  }
   if (model) args.push('-m', model);
   if (effort) args.push('-c', `model_reasoning_effort="${effort}"`);
   if (temp) args.push('--add-dir', temp.dir);
@@ -83,7 +95,7 @@ export function executeCodexTask({
 
   const attempt = (resumeId, input, retry = false) => {
     let firstDelta = true;
-    return runCodexAttempt({ args, targetDir, resumeId, input, retry, task, owner, onEvent: event => {
+    return runCodexAttempt({ args, env, targetDir, resumeId, input, retry, task, owner, onEvent: event => {
       if (event.type === 'text_delta') {
         if (firstDelta && accumulatedText) {
           accumulatedText += '\n\n';
@@ -138,10 +150,10 @@ export function executeCodexTask({
   return { taskId, sessionId: sessionId || null };
 }
 
-function runCodexAttempt({ args, targetDir, resumeId, input, retry, task, owner, onEvent }) {
+function runCodexAttempt({ args, env, targetDir, resumeId, input, retry, task, owner, onEvent }) {
   const invocation = [...args, ...(resumeId ? ['resume', resumeId] : []), '-'];
   const bin = getCodexBinary();
-  const spawnOptions = { cwd: targetDir, env: process.env, stdio: ['pipe', 'pipe', 'pipe'] };
+  const spawnOptions = { cwd: targetDir, env, stdio: ['pipe', 'pipe', 'pipe'] };
   const child = process.platform === 'win32'
     ? spawn('cmd.exe', ['/c', bin, ...invocation], spawnOptions)
     : spawn(bin, invocation, { ...spawnOptions, detached: true });

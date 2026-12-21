@@ -1491,9 +1491,37 @@ kbd {
 }
 
 .msg-bubble a {
+  color: var(--text);
+  font-weight: 500;
+  text-decoration: none;
+  border-bottom: 1px solid color-mix(in srgb, var(--text) 32%, transparent);
+  padding-bottom: 1px;
+  overflow-wrap: anywhere;
+  transition: color .15s, border-color .15s;
+}
+
+.msg-bubble a[href]:hover,
+.msg-bubble a[href]:focus-visible {
   color: var(--accent-strong);
-  text-decoration: underline;
-  text-underline-offset: 2px;
+  border-color: var(--accent-strong);
+}
+
+.msg-bubble a[href^="http"]::before,
+.msg-bubble a[href^="//"]::before {
+  content: "↗";
+  color: var(--muted);
+  font-size: .86em;
+  margin-right: .25em;
+}
+
+.msg-bubble a[href^="https://github.com/"]::before {
+  content: "";
+  display: inline-block;
+  width: .95em;
+  height: .95em;
+  vertical-align: -.1em;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='black' d='M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.87c-2.78.61-3.37-1.18-3.37-1.18-.45-1.15-1.11-1.46-1.11-1.46-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.89 1.53 2.34 1.09 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.55-1.11-4.55-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.02A9.6 9.6 0 0 1 12 6.82c.85 0 1.7.11 2.5.34 1.91-1.29 2.75-1.02 2.75-1.02.55 1.38.2 2.4.1 2.65.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.68-4.57 4.93.36.31.68.92.68 1.85v2.76c0 .27.18.58.69.48A10 10 0 0 0 12 2Z'/%3E%3C/svg%3E") center/contain no-repeat;
 }
 
 .msg-bubble blockquote {
@@ -6664,3 +6692,39 @@ img.server-dot-betachat { background: #0b1220; filter: hue-rotate(60deg) saturat
   max-width: 190px;
 }
 .mp2-gemini-account.is-warn { color: #e07a5f; font-weight: 600; }
+
+
+/* Solicitud de datos sensibles */
+.secret-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(440px, calc(100% - 32px));
+  padding: 0;
+  color: var(--text);
+}
+.secret-dialog:not([open]) { display: none; }
+.secret-dialog::backdrop { background: rgb(0 0 0 / 48%); backdrop-filter: blur(3px); }
+.secret-dialog .modal-body { gap: 10px; }
+.secret-dialog #secret-reason { color: var(--text-2); overflow-wrap: anywhere; }
+.secret-dialog #secret-label { font-weight: 600; overflow-wrap: anywhere; }
+.secret-lock { width: 23px; height: 23px; color: var(--accent-strong); }
+.secret-input-wrap { position: relative; }
+.secret-input-wrap .pz-input { width: 100%; padding-right: 44px; margin: 0; }
+.secret-reveal {
+  position: absolute;
+  right: 5px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  cursor: pointer;
+}
+.secret-reveal:hover, .secret-reveal:focus-visible { background: var(--hover); color: var(--text); }
+.secret-reveal svg { width: 18px; height: 18px; }

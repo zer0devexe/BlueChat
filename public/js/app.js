@@ -278,6 +278,9 @@ function clearAuthToken() {
 }
 
 function showLogin() {
+  pendingPermissions.clear();
+  activeSecretRequest = null;
+  renderSecretDialog();
   document.documentElement.classList.remove('auth-pending');
   pendingLoginPassword = null;
   document.getElementById('login-card').hidden = false;
@@ -579,7 +582,12 @@ messagesContainer.addEventListener('click', async event => {
   const link = event.target.closest('a');
   if (!link) return;
   const href = link.getAttribute('href') || '';
-  if (!href || /^(https?:|mailto:|tel:|data:|blob:|javascript:|#|\/\/)/i.test(href)) return;
+  if (/^(https?:|\/\/)/i.test(href)) {
+    event.preventDefault();
+    window.open(link.href, '_blank', 'noopener,noreferrer');
+    return;
+  }
+  if (!href || /^(mailto:|tel:|data:|blob:|javascript:|#)/i.test(href)) return;
   let filePath;
   try { filePath = decodeURIComponent(href.replace(/^(file:\/\/|sandbox:)/i, '')); }
   catch { return; }
@@ -1770,6 +1778,8 @@ function describeTool(tool, input) {
     return str.length > n ? str.slice(0, n) + '…' : str;
   };
   switch (tool) {
+    case 'bluechat.request_secret':
+    case 'mcp__bluechat__request_secret': return { verb: 'Solicitando un dato sensible', target: trunc(i.label) };
     case 'Read': return { verb: 'Leyendo', target: shortPath(i.file_path) };
     case 'Write': return { verb: 'Creando', target: shortPath(i.file_path) };
     case 'Edit':
@@ -1834,6 +1844,8 @@ function friendlyStep(tool, input) {
     case 'Skill': return 'Usando una habilidad';
     case 'ExitPlanMode': return 'Proponiendo un plan';
     case 'AskUserQuestion': return 'Preguntándote algo';
+    case 'bluechat.request_secret':
+    case 'mcp__bluechat__request_secret': return 'Esperando un dato sensible';
     case 'Bash': {
       const c = String(i.command || '').toLowerCase();
       if (/\b(pip|npm|apt|venv|install)\b/.test(c)) return 'Preparando herramientas';
@@ -2847,6 +2859,7 @@ function handleWsMessage(data) {
         else loadSessions();
       }
       // Al reconectar, recuperar las peticiones de permiso que siguen esperando
+      activeSecretRequest = null;
       pendingPermissions.clear();
       (data.pendingPermissions || []).forEach(req => pendingPermissions.set(req.id, req));
       renderPermissionDock();
@@ -5474,6 +5487,60 @@ function applyCurrentUser(user) {
 
 // --- Permisos de herramientas ---------------------------------------------------
 const pendingPermissions = new Map();
+const secretDialog = document.getElementById('secret-dialog');
+const secretValue = document.getElementById('secret-value');
+const secretReveal = document.getElementById('secret-reveal');
+const secretSubmit = document.getElementById('secret-submit');
+const secretDecline = document.getElementById('secret-decline');
+let activeSecretRequest = null;
+
+function clearSecretField() {
+  secretValue.value = '';
+  secretValue.type = 'password';
+  secretReveal.setAttribute('aria-pressed', 'false');
+  secretReveal.setAttribute('aria-label', 'Mostrar valor');
+}
+
+function renderSecretDialog() {
+  if (activeSecretRequest && pendingPermissions.has(activeSecretRequest)) return;
+  if (secretDialog.open) secretDialog.close();
+  clearSecretField();
+  activeSecretRequest = null;
+  const req = [...pendingPermissions.values()].find(item => item.tool === 'request_secret');
+  if (!req) return;
+  activeSecretRequest = req.id;
+  document.getElementById('secret-label').textContent = req.input.label;
+  document.getElementById('secret-reason').textContent = req.input.reason;
+  secretSubmit.disabled = secretDecline.disabled = false;
+  secretDialog.showModal();
+  secretValue.focus();
+}
+
+function answerSecret(allow) {
+  if (!activeSecretRequest || !ws || ws.readyState !== WebSocket.OPEN) {
+    showToast('Sin conexión con el servidor: vuelve a intentarlo en un momento');
+    return;
+  }
+  ws.send(JSON.stringify({ type: 'permission_response', id: activeSecretRequest, allow, ...(allow ? { value: secretValue.value } : {}) }));
+  clearSecretField();
+  secretSubmit.disabled = secretDecline.disabled = true;
+}
+
+document.getElementById('secret-form').addEventListener('submit', event => {
+  event.preventDefault();
+  answerSecret(true);
+});
+secretDecline.addEventListener('click', () => answerSecret(false));
+secretDialog.addEventListener('cancel', event => {
+  event.preventDefault();
+  if (!secretDecline.disabled) answerSecret(false);
+});
+secretReveal.addEventListener('click', () => {
+  const reveal = secretValue.type === 'password';
+  secretValue.type = reveal ? 'text' : 'password';
+  secretReveal.setAttribute('aria-pressed', String(reveal));
+  secretReveal.setAttribute('aria-label', reveal ? 'Ocultar valor' : 'Mostrar valor');
+});
 
 function permissionTitle(req) {
   const { verb, target } = describeTool(req.tool, req.input);
@@ -5488,7 +5555,9 @@ function renderPermissionDock() {
   for (const card of dock.querySelectorAll('.permission-card')) {
     if (!pendingPermissions.has(card.dataset.id) && !card.classList.contains('is-settled')) card.remove();
   }
+  renderSecretDialog();
   for (const req of pendingPermissions.values()) {
+    if (req.tool === 'request_secret') continue;
     if (dock.querySelector(`.permission-card[data-id="${CSS.escape(req.id)}"]`)) continue;
     dock.appendChild(buildPermissionCard(req));
     markToolCardWaiting(req.toolUseId, true);
@@ -5545,6 +5614,7 @@ function respondPermission(id, allow, always = false) {
 function settlePermissionCard(id, allowed) {
   const req = pendingPermissions.get(id);
   pendingPermissions.delete(id);
+  renderSecretDialog();
   if (req) markToolCardWaiting(req.toolUseId, false);
   const dock = document.getElementById('permission-dock');
   const card = dock?.querySelector(`.permission-card[data-id="${CSS.escape(id)}"]`);

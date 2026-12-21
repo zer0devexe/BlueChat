@@ -380,7 +380,7 @@ setPermissionNotifier((username, data) => {
     const chat = getSession(data.request.sessionId, username);
     const title = chat && !chat.incognito ? chat.title : null;
     pushIfAway(username, {
-      title: 'Blue necesita permiso',
+      title: data.request.tool === 'request_secret' ? 'Blue necesita un dato sensible' : 'Blue necesita permiso',
       body: `${data.request.tool}${title ? ` · ${title}` : ''}`,
       tag: `permission-${data.request.id}`,
       sessionId: data.request.sessionId
@@ -1215,6 +1215,7 @@ function cancelOwnerTask(owner) {
   // La tarea cancelada ya no habla con la web: su cierre tardío no debe pisar la siguiente (cola, «Enviar ya»)
   if (live) live.canceled = true;
   live?.controller?.cancel();
+  if (live?.permissionSecret) unregisterTask(live.permissionSecret);
   const result = cancelActiveTask(owner);
   liveTasks.delete(owner);
   return result;
@@ -1340,6 +1341,7 @@ function startTurn(user, params) {
   const permissionSecret = registerTask({
     owner,
     chatId: currentSession.id,
+    secretRoot: sandboxDir || os.tmpdir(),
     check: (tool, input) => toolPathViolation(user, tool, input, targetWs),
     auto: (tool, input) => movedTo && ['acceptEdits', 'auto'].includes(mode) && isProjectEdit(tool, input, movedTo) ? { behavior: 'allow' } : null,
     actions: currentSession.incognito ? null : {
@@ -1360,7 +1362,8 @@ function startTurn(user, params) {
       }
     }
   });
-  // Solo Claude habla con el servidor MCP de BlueChat (los demás proveedores no lo cargan)
+  live.permissionSecret = permissionSecret;
+  // La herramienta de creación de proyectos está disponible en Claude.
   const canCreateProjects = provider === 'claude' && !currentSession.incognito;
 
   const controller = reviewer
@@ -1537,13 +1540,13 @@ function startTurn(user, params) {
       restricted: isRestricted(user),
       sandboxDir,
       permissionMode: mode,
-      permissionBridge: { url: permissionCallbackUrl(), secret: permissionSecret, ...(canCreateProjects ? { actionUrl: permissionCallbackUrl('action') } : {}) },
+      permissionBridge: { url: permissionCallbackUrl(), secret: permissionSecret, secrets: true, ...(canCreateProjects ? { actionUrl: permissionCallbackUrl('action') } : {}) },
       model: model || null,
       apiKey: apiKey || null,
       attachments: attachmentList,
       effort: effort || null,
       outputStyle: outputStyle || null,
-      customInstructions: [CHAT_IMAGE_HINT, canCreateProjects ? projectToolHint(targetWs) : '', getProfilePrompt(owner), typeof customInstructions === 'string' ? customInstructions : '']
+      customInstructions: [CHAT_IMAGE_HINT, provider === 'claude' ? 'Si necesitas una contraseña, token, clave API u otro secreto, llama a request_secret. Usa el archivo temporal devuelto sin mostrar ni leer su contenido en el chat. No solicites secretos por mensaje.' : '', canCreateProjects ? projectToolHint(targetWs) : '', getProfilePrompt(owner), typeof customInstructions === 'string' ? customInstructions : '']
         .filter(Boolean).join('\n\n') || null,
       onEvent: (event) => {
         // Id de la sesión del proveedor, por si el servidor se apaga antes de terminar
@@ -1699,7 +1702,8 @@ wss.on('connection', (ws) => {
         answerPermission(String(data.id || ''), owner, {
           allow: data.allow === true,
           always: data.always === true,
-          message: data.message
+          message: data.message,
+          value: data.value
         });
       } else if (data.type === 'cancel_task') {
         sendToUser(owner, { type: 'task_canceled', result: cancelOwnerTask(owner) });
@@ -1793,6 +1797,7 @@ function saveLiveTasksOnShutdown(signal) {
     msg.error = 'El servidor se reinició antes de que terminara la respuesta.';
     msg.tools.forEach(t => { if (t.status === 'running') t.status = 'error'; });
     live.controller?.cancel();
+    if (live.permissionSecret) unregisterTask(live.permissionSecret);
     try {
       cancelActiveTask(owner);
     } catch {

@@ -416,6 +416,7 @@ function runClaudeTask(options, retried) {
           env: {
             BLUECHAT_PERMISSION_URL: permissionBridge.url,
             BLUECHAT_PERMISSION_SECRET: permissionBridge.secret,
+            ...(permissionBridge.secrets ? { BLUECHAT_SECRET_ENABLED: '1' } : {}),
             // Herramientas de BlueChat para el modelo (crear un proyecto y mover la conversación a él)
             ...(permissionBridge.actionUrl ? { BLUECHAT_ACTION_URL: permissionBridge.actionUrl } : {}),
             // Con la app de escritorio el servidor corre sobre el Node de Electron
@@ -425,6 +426,7 @@ function runClaudeTask(options, retried) {
       }
     }), { encoding: 'utf-8', mode: 0o600 });
     args.push('--mcp-config', mcpConfigPath, '--permission-prompt-tool', PERMISSION_TOOL);
+    if (permissionBridge.secrets) args.push('--allowedTools', 'mcp__bluechat__request_secret');
     // Crear el proyecto no pide permiso: es la propia conversación organizándose
     if (permissionBridge.actionUrl) args.push('--allowedTools', 'mcp__bluechat__create_project');
   }

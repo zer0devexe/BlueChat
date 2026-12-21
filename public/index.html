@@ -425,6 +425,27 @@
       <footer class="input-area">
         <div class="composer">
           <div class="permission-dock" id="permission-dock" aria-live="polite" hidden></div>
+          <section id="secret-card" class="permission-card secret-card" aria-labelledby="secret-title" aria-live="polite" hidden>
+            <form id="secret-form">
+              <div class="permission-head">
+                <svg class="permission-icon" aria-hidden="true"><use href="#i-lock"/></svg>
+                <div class="permission-title">
+                  <strong id="secret-title">Blue necesita un dato sensible</strong>
+                  <span id="secret-reason"></span>
+                </div>
+              </div>
+              <label id="secret-label" for="secret-value"></label>
+              <div class="secret-input-wrap">
+                <input id="secret-value" class="pz-input" type="password" maxlength="65536" required autocomplete="off" spellcheck="false" autocapitalize="off">
+                <button type="button" class="secret-reveal" id="secret-reveal" aria-label="Mostrar valor" aria-pressed="false"><svg><use href="#i-eye"/></svg></button>
+              </div>
+              <p class="pz-hint">El valor se entrega de forma privada y no aparece en el historial del chat.</p>
+              <div class="permission-actions">
+                <button type="button" class="btn-text" id="secret-decline">Rechazar</button>
+                <button type="submit" class="btn-primary-terracotta" id="secret-submit">Enviar de forma segura</button>
+              </div>
+            </form>
+          </section>
           <div class="plan-alert" id="plan-alert" role="alert" hidden></div>
           <div class="plan-alert" id="codex-auth-notice" role="alert" hidden>
             <span class="plan-alert-text"><strong>Reconecta ChatGPT</strong></span>
@@ -1040,6 +1061,7 @@
   </div>
 
   <!-- App Script -->
+
   <script type="module" src="js/app.js"></script>
 </body>
 </html>

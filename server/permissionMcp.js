@@ -8,6 +8,7 @@ import readline from 'readline';
 const CALLBACK_URL = process.env.BLUECHAT_PERMISSION_URL;
 const SECRET = process.env.BLUECHAT_PERMISSION_SECRET;
 const ACTION_URL = process.env.BLUECHAT_ACTION_URL;
+const SECRET_ENABLED = process.env.BLUECHAT_SECRET_ENABLED === '1';
 
 const TOOL = {
   name: 'approve',
@@ -20,6 +21,20 @@ const TOOL = {
       tool_use_id: { type: 'string' }
     },
     required: ['tool_name', 'input']
+  }
+};
+
+const SECRET_TOOL = {
+  name: 'request_secret',
+  description: 'Solicita una contraseña, token o clave API en un formulario privado del chat. Devuelve exclusivamente la ruta de un archivo temporal con el valor, válido durante esta tarea. Usa la ruta directamente sin imprimir el contenido, copiarlo al chat ni registrarlo en logs.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      label: { type: 'string', description: 'Nombre del dato, por ejemplo GITHUB_TOKEN', maxLength: 120 },
+      reason: { type: 'string', description: 'Explica para qué necesitas el secreto', maxLength: 1000 }
+    },
+    required: ['label', 'reason'],
+    additionalProperties: false
   }
 };
 
@@ -120,8 +135,15 @@ async function handle(msg) {
     case 'ping':
       return send({ id, result: {} });
     case 'tools/list':
-      return send({ id, result: { tools: ACTION_URL ? [TOOL, PROJECT_TOOL] : [TOOL] } });
+      return send({ id, result: { tools: [TOOL, ...(SECRET_ENABLED ? [SECRET_TOOL] : []), ...(ACTION_URL ? [PROJECT_TOOL] : [])] } });
     case 'tools/call': {
+      if (params?.name === SECRET_TOOL.name && SECRET_ENABLED) {
+        const decision = await askServer({ tool_name: SECRET_TOOL.name, input: params.arguments || {} });
+        const content = decision.behavior === 'allow'
+          ? 'Archivo temporal privado: ' + decision.updatedInput.path + '. Utiliza su ruta directamente; evita imprimir o registrar su contenido. Se elimina al terminar la tarea.'
+          : decision.message;
+        return send({ id, result: { isError: decision.behavior !== 'allow', content: [{ type: 'text', text: content }] } });
+      }
       if (params?.name === PROJECT_TOOL.name && ACTION_URL) {
         try {
           const r = await createProject(params.arguments || {});

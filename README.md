@@ -4,7 +4,7 @@ BlueChat reúne Claude Code, Codex y Gemini CLI en un servidor que puedes alojar
 
 ![BlueChat en el navegador y en una pantalla móvil](docs/screenshots/bluechat-demo.png)
 
-[BlueChat v2.12.1](https://github.com/zer0devexe/BlueChat/releases/tag/v2.12.1)
+[BlueChat v2.13.0](https://github.com/zer0devexe/BlueChat/releases/tag/v2.13.0)
 
 ## Empezar
 

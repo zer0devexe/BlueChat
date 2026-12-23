@@ -17,7 +17,7 @@ export const PROVIDERS = {
   claude: { name: 'Claude', cli: 'Claude Code' },
   codex: { name: 'ChatGPT', cli: 'Codex' },
   gemini: { name: 'Gemini', get cli() { return useAgy() ? 'Antigravity CLI' : 'Gemini CLI'; } },
-  ollama: { name: 'MedGemma', cli: 'Ollama' }
+  ollama: { name: 'Modelo local', cli: 'Ollama' }
 };
 
 // Gemini se puede usar con Antigravity CLI (suscripción de Google AI) o con Gemini CLI.

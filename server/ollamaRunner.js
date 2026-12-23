@@ -1,7 +1,10 @@
 import { activeProcesses, releaseProcess } from './claudeRunner.js';
+import { OLLAMA_THREADS, ZAINDU_MODEL, askZaindu, zainduMarkdown } from './zaindu.js';
 
 // Modelos locales servidos por Ollama en el propio servidor (sin cuenta ni suscripción)
 const OLLAMA_URL = process.env.OLLAMA_URL || 'http://127.0.0.1:11434';
+// Al acabar, el modelo sale de la memoria enseguida: en reposo no debe consumir
+const KEEP_ALIVE = process.env.OLLAMA_KEEP_ALIVE || '1m';
 
 export const OLLAMA_MODELS = [
   {
@@ -10,8 +13,24 @@ export const OLLAMA_MODELS = [
     desc: 'Modelo médico local (enfermería). Orientativo: no sustituye criterio clínico',
     system: 'Eres un asistente de enfermería. Responde en el idioma del usuario, con claridad y rigor clínico. ' +
       'Si no estás seguro, dilo. Para dosis, diagnósticos o decisiones clínicas recuerda contrastar con protocolos y profesionales.'
+  },
+  {
+    id: `ollama:${ZAINDU_MODEL}`,
+    name: 'Zaindu (euskera)',
+    desc: 'Lactosa, alergias alimentarias y celiaquía, en euskera. Beta sin revisión sanitaria',
+    zaindu: true
   }
 ];
+
+async function unloadModel(model) {
+  try {
+    await fetch(`${OLLAMA_URL}/api/generate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model, keep_alive: KEEP_ALIVE })
+    });
+  } catch {}
+}
 
 export function ollamaModels() {
   return OLLAMA_MODELS.map((m, i) => ({
@@ -30,7 +49,7 @@ export function ollamaModels() {
  * Ejecutar con Ollama (API /api/chat en streaming). Emite los mismos eventos que el runner de Claude.
  * Sin sesión propia: cada turno recibe el historial como contexto (withChatContext).
  */
-export function executeOllamaTask({ prompt, owner, model, attachments, onEvent, onDone, onError }) {
+export function executeOllamaTask({ prompt, question, owner, model, attachments, onEvent, onDone, onError }) {
   if (activeProcesses.has(owner)) throw new Error('Ya tienes una tarea en ejecución. Cancélala primero.');
 
   const def = OLLAMA_MODELS.find(m => m.id === model) || OLLAMA_MODELS[0];
@@ -50,6 +69,20 @@ export function executeOllamaTask({ prompt, owner, model, attachments, onEvent, 
   let text = '';
   (async () => {
     try {
+      if (def.zaindu) {
+        // Cada pregunta va sola: Zaindu no usa el historial
+        onEvent({ type: 'thinking_delta', thinking: 'Buscando en las fichas. Puede tardar unos minutos.', sessionId: null });
+        try {
+          text = zainduMarkdown(await askZaindu(question ?? prompt, { signal: controller.signal }));
+        } finally {
+          unloadModel(ZAINDU_MODEL);
+        }
+        releaseProcess(owner, handle);
+        onEvent({ type: 'text_delta', text, sessionId: null });
+        onEvent({ type: 'result', result: text, usage: null, sessionId: null });
+        onDone({ success: true, exitCode: 0, sessionId: null, text, result: null });
+        return;
+      }
       const res = await fetch(`${OLLAMA_URL}/api/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -57,8 +90,8 @@ export function executeOllamaTask({ prompt, owner, model, attachments, onEvent, 
         body: JSON.stringify({
           model: ollamaModel,
           stream: true,
-          options: { num_ctx: 8192, num_thread: 3 },
-          keep_alive: '30m',
+          options: { num_ctx: 8192, num_thread: OLLAMA_THREADS },
+          keep_alive: KEEP_ALIVE,
           messages: [
             { role: 'system', content: def.system },
             { role: 'user', content: prompt, ...(images.length ? { images } : {}) }
